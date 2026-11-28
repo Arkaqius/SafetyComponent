@@ -15,6 +15,8 @@ Use the approved feature in the current workflow. Run `python .specify/scripts/p
 
 Build the graph from the approved scope. Organize related work by story and phase, and include setup, foundation and final verification as applicable. Record exact repository-relative paths and referenced requirement UIDs. Include the observable completion criterion in each description. Preserve declared field constraints and order contract and safety regression tests before dependent implementation. Connect all direct prerequisites explicitly, including between phases. A ready task may run in parallel only when its files and write ownership are disjoint.
 
+In verification task descriptions, name `target_integration_tester` for software static analysis, lint, unit, integration and qualification checks. Name `end_user_validator` for all system tests on production or other real deployment environments, including smoke, end-to-end, degradation, recovery and restoration checks, and for operator validation. Keep real-target authorization and restoration prerequisites explicit.
+
 Use stable sequential IDs and submit one JSON object to `python tools/register_speckit_tasks.py "<FEATURE_DIR>" --stdin`. Pass JSON through stdin using a structured process call or a literal shell here-string. Keep Beads IDs, progress and dependency edges in Beads.
 
 ```json

@@ -76,7 +76,7 @@ steps:
 
   - id: review-plan
     type: gate
-    message: "Review the plan, ADRs, contracts and verification.json. Confirm the methods, expected outcomes and target conditions before generating tasks."
+    message: "Review the plan, ADRs, contracts and verification.json. Confirm methods, expected outcomes and target conditions. Assign software verification to target_integration_tester and system tests on production or other real deployment environments to end_user_validator before generating tasks."
     options: [approve, reject]
     on_reject: abort
 

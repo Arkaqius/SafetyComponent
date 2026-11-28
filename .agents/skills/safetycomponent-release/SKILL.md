@@ -10,6 +10,13 @@ first gate without evidence for the requested candidate and target. Use the
 assigned Beads issue and approved requirements to identify the applicable
 scenarios.
 
+Assign software static analysis, lint, unit, integration and qualification
+checks to `target_integration_tester`. Assign system verification on production
+or other real deployment environments exclusively to `end_user_validator`,
+including target preflight, smoke, end-to-end, degradation, recovery,
+restoration and operator validation. Keep live actions within the recorded
+human authorization.
+
 1. Resolve the candidate commit, image digest, target alias, configuration
    fingerprint and required checks. Read actual CI results and record links.
 2. Prepare the target checks and restoration plan. Send the primary agent

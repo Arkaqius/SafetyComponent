@@ -72,8 +72,7 @@ See [Codex subagent configuration](https://learn.chatgpt.com/docs/agent-configur
 | Name | Job title | Codex role | Responsibility |
 | --- | --- | --- | --- |
 | Irena | Project Lead | [`project_leader`](.codex/agents/project-leader.toml) | Coordinates workstream owners and dependencies and reports readiness for the current stage. |
-| Kaśka | AR (AiResources) | [`ai_resources`](.codex/agents/ai-resources.toml) | Maintains the agent roster and role responsibilities, reviews how agents work together, and facilitates onboarding and introductions. |
-| Jurand | AI Workflow & Harness Engineer | [`ai_harness_engineer`](.codex/agents/ai-harness-engineer.toml) | Maintains AI workflows and their execution tooling, including orchestration, approval gates, handoffs, and verification. |
+| Jurand | AI Workflow & Harness Engineer | [`ai_harness_engineer`](.codex/agents/ai-harness-engineer.toml) | Maintains AI workflows, agent instructions and roster, including orchestration, approval gates, handoffs, and verification tooling. |
 | Bożena | Safety Requirements Writer | [`requirements_writer`](.codex/agents/requirements-writer.toml) | Traces safety requirements through related documents and defines observable acceptance criteria. |
 | Antek | Safety System Architect | [`system_architect`](.codex/agents/system-architect.toml) | Assigns safety responsibilities across components and defines how faults affect their dependencies. |
 | Ewa | Software Architect | [`software_architect`](.codex/agents/software-architect.toml) | Designs software interfaces and data flows and identifies compatibility and integration checks. |
@@ -81,10 +80,8 @@ See [Codex subagent configuration](https://learn.chatgpt.com/docs/agent-configur
 | Miro | Frontend Engineer | [`frontend_engineer`](.codex/agents/frontend-engineer.toml) | Implements and tests the React UI, operator workflows, and their integration with the backend. |
 | Ola | UI Designer | [`ui_designer`](.codex/agents/ui-designer.toml) | Designs accessible components, visual hierarchy, and how the UI presents alarms and degraded states. |
 | Magda | UX Manager | [`ux_manager`](.codex/agents/ux-manager.toml) | Defines operator journeys and usability criteria and prioritizes findings by operator impact. |
-| Kazek | Independent Safety Reviewer | [`safety_reviewer`](.codex/agents/safety-reviewer.toml) | Reviews changes for safety regressions and checks whether tests cover failure and recovery paths. |
-| Jurek | Target Integration Tester | [`target_integration_tester`](.codex/agents/target-integration-tester.toml) | Verifies the assigned build and follows end-to-end behavior on an authorized deployment target. |
-| Basia | Target Recovery Tester | [`target_recovery_tester`](.codex/agents/target-recovery-tester.toml) | Verifies degradation and recovery on an authorized isolated target and checks that the agreed baseline is restored. |
-| Hania | End-User Validator | [`end_user_validator`](.codex/agents/end-user-validator.toml) | Simulates household operator tasks in an approved preview or test environment and records where the UI is unclear. |
+| Jurek | Software Verification Tester | [`target_integration_tester`](.codex/agents/target-integration-tester.toml) | Verifies software using static analysis, lint, unit, integration and qualification checks, including failure and recovery regressions in local or simulated environments. |
+| Hania | End-User Validator | [`end_user_validator`](.codex/agents/end-user-validator.toml) | Owns system tests on authorized production or other real deployment environments, including smoke, end-to-end, degradation, recovery and restoration checks, and validates household operator workflows. |
 
 When using Agent Mail for local handoffs, include the roster name, job title,
 and Codex role ID at the start of the mailbox profile's `task_description`,
@@ -92,6 +89,12 @@ followed by the current task. For example, use
 `Wiesiek — Backend Engineer (backend_engineer). Investigate SQLite write contention.`
 Reuse the existing mailbox for that role in the local Agent Mail project so
 earlier handoffs remain accessible.
+
+End the body of every Agent Mail message and reply with a separate final line
+containing `— <roster first name>`, for example `— Wiesiek` or `— Bożena`.
+Use the name from the team roster, preserving its spelling and diacritics.
+Keep the generated Agent Mail mailbox identifier in the sender and recipient
+fields so messages continue to reach the correct mailbox.
 
 1. The primary agent assigns each subagent an outcome, files it may edit, and
    the checks or evidence expected. Give each file one writer at a time.
@@ -104,9 +107,10 @@ earlier handoffs remain accessible.
    shape and state codes before the frontend engineer integrates them.
 3. Each subagent returns changed paths or findings, relevant requirement IDs,
    verification results, and open questions. For changes affecting a safety
-   contract, commission a safety review of the combined diff. The primary
-   agent routes findings back to the responsible role, verifies the combined
-   result, and reports remaining gaps.
+   contract, have Jurek independently verify the software against the approved
+   requirements and Hania run any required system scenarios on an authorized
+   real environment. The primary agent routes findings back to the responsible
+   role, verifies the combined result, and reports remaining gaps.
 
 ### Using subagents with Spec Kit
 
@@ -139,8 +143,9 @@ before implementation and at completion.
   affected safety goals.
 - **Plan.** Ask the architects and relevant engineering roles to check
   component responsibilities, interfaces, compatibility, and test coverage.
-  Involve `ui_designer` for visual interaction changes and the target testers
-  for required deployment verification. Record ADRs in `architecture.sdoc`
+  Involve `ui_designer` for visual interaction changes, Jurek for software
+  verification and Hania for required system verification on real targets.
+  Record ADRs in `architecture.sdoc`
   and reference their UIDs in the plan before plan review.
 - **Tasks.** Irena identifies independently testable work and its prerequisites.
   The Spec Kit tasks stage registers the generated work and its blocking
@@ -148,12 +153,11 @@ before implementation and at completion.
   ready and the tasks touch disjoint files.
 - **Implement.** Select ready work in Beads that belongs to the current stage.
   Run eligible tasks together and record their verified status in Beads.
-  Have `safety_reviewer` independently
-  review the combined diff for safety contract changes and report the outcome
-  with verification results. Collect applicable target and operator evidence
-  from the assigned testers and `end_user_validator`. For a change affecting a
-  safety contract, have Irena collect the evidence and Kazek's findings for
-  the human release decision.
+  Have `target_integration_tester` independently verify safety contract changes
+  with static analysis, lint, unit, software integration and qualification
+  checks. Collect required real-environment system and operator evidence from
+  `end_user_validator`. Have Irena collect the software and system evidence
+  and unresolved findings for the human release decision.
 
 [GitHub Actions](.github/workflows/safety-component-app.yml) runs the
 repository's CI checks. The Codex session coordinates subagents and resolves
@@ -204,7 +208,7 @@ record the delivery method in Beads so the next session can recover the result.
 An acknowledgement records receipt. Record a human gate decision separately
 with its outcome and the artifact revision it covers.
 
-For example, a heating verification handoff from Basia to Wiesiek could read:
+For example, a software heating verification handoff from Jurek to Wiesiek could read:
 
 > **[issue ID] T019 · FR-005 · changed target**
 >
@@ -212,6 +216,8 @@ For example, a heating verification handoff from Basia to Wiesiek could read:
 > original deadline the room was still below the new target. I observed a
 > pending decision in the local fixture. I attached the timestamps and the
 > failing assertion. Wiesiek, please investigate the decision at that boundary.
+>
+> — Jurek
 
 In an actual message replace the issue ID and attach or link the cited
 revision and evidence. Keep the raw discussion in the thread. Forward the
@@ -279,6 +285,15 @@ The planning guard checks case IDs, requirement references, method
 compatibility and expected results. It checks the planned coverage.
 Record observed results separately after executing the relevant checks.
 
+Assign software verification, including static analysis, lint, unit,
+integration and software qualification, to Jurek (`target_integration_tester`).
+Use local fixtures, simulations and software test environments for this work.
+Assign system verification on production or other real deployment environments
+exclusively to Hania (`end_user_validator`), including end-to-end, degradation,
+recovery and restoration scenarios. Hania also owns operator validation.
+Keep software qualification evidence separate from system acceptance evidence;
+passing software checks does not establish behavior on a deployed target.
+
 ### Executing Spec Kit tasks with Beads
 
 After plan approval, `speckit-tasks` passes a graph through standard input to
@@ -336,10 +351,14 @@ fault injection or restart exercises. Record the target alias, build, scenario
 or requirement ID, expected and observed outcomes, and redacted evidence.
 Report checks as pass, fail, or blocked and identify the environment used.
 
-Hania validates the finished workflow in an approved preview or test environment
-and reports simulated operator acceptance separately from human acceptance.
-Irena collects the safety evidence and Kazek independently reviews it. Human
-approval governs Spec Kit review gates, live actions, and release decisions.
+Hania owns all system verification on authorized production or other real
+deployment environments, including preflight, smoke, end-to-end, degradation,
+recovery and restoration checks. She also validates the operator workflow and
+reports simulated operator acceptance separately from human acceptance. Preview
+walkthroughs provide operator feedback; system evidence requires the authorized
+real environment. Jurek supplies software qualification evidence from local or
+simulated checks. Irena collects both evidence sets and unresolved findings.
+Human approval governs Spec Kit review gates, live actions, and release decisions.
 
 ## Documentation changes
 

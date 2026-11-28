@@ -85,7 +85,7 @@ STATEMENT: >>>
 - **Testers** — design and execute unit, integration, HIL, and household drills per the V\&V guidance.
 - **Contributors** — propose changes to thresholds/FTTI, add sensors/actuators, improve documentation.
 - **Maintainers** — govern releases, parameter changes, evidence retention, and issue triage.
-- **Safety reviewer (you)** — resolve open points (ASIL/FTTI confirmation, safe‑state policies, decomposition choices).
+- **System architects** — resolve safety architecture questions (ASIL/FTTI confirmation, safe‑state policies, decomposition choices).
 
 **Scope of this document:**
 

@@ -71,8 +71,11 @@ when coordination spans several roles or dependent workstreams.
 
 When asked to review current changes, use the relevant project subagents in
 read-only mode. Relay findings and dependencies between roles and present one
-consolidated report. Include `safety_reviewer` for changes affecting a safety
-contract.
+consolidated report. Use `target_integration_tester` for software verification,
+including static analysis, lint, unit, integration and qualification checks.
+Assign system tests on production or other real deployment environments only
+to `end_user_validator`, including smoke, degradation and recovery scenarios.
+Preserve the authorization rules for live actions.
 
 Use these tools for project work:
 
@@ -83,8 +86,11 @@ Use these tools for project work:
   that owner or the primary agent.
 - **MCP Agent Mail** carries local handoffs, findings, and acknowledgements
   between roles. Use the existing role mailbox in the local project and include
-  the Beads ID in the subject. Report unavailable access to the primary agent
-  so they can relay the handoff.
+  the Beads ID in the subject. End every message and reply with a separate
+  final line containing `— <roster first name>`, for example `— Irena`. Use the
+  name from the team roster for the signature and the generated Agent Mail
+  mailbox identifier for routing. Report unavailable access to the primary
+  agent so they can relay the handoff.
 - **Spec Kit** guides work on a feature through its approved stages. Read the
   active artifacts before acting and record decisions or evidence in the
   applicable artifact. Preserve the workflow's approval gates.

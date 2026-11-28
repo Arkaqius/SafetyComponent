@@ -64,7 +64,7 @@ You **MUST** consider the user input before proceeding (if not empty).
    - Fill Constitution Check section from constitution
    - Evaluate gates (ERROR if violations unjustified)
    - Phase 0: Resolve unknowns in research.md and record architecture decisions in `architecture.sdoc`.
-   - Phase 1: Generate data-model.md, contracts/, quickstart.md and verification.json.
+   - Phase 1: Generate data-model.md, contracts/, quickstart.md and verification.json. Plan software static analysis, lint, unit, integration and qualification checks with `target_integration_tester`. Plan system tests on production or other real deployment environments, including degradation and recovery, and operator validation with `end_user_validator`. Record target authorization and restoration conditions before live checks.
    - Re-evaluate Constitution Check post-design. Run `python tools/strictdoc_workflow.py architecture "<FEATURE_DIR>" --verification-plan` and stop on failure.
 
 ## Mandatory Post-Execution Hooks

@@ -9,4 +9,5 @@ For safety contracts, check the applicable requirements and add or update regres
 Use the local AppDaemon test stub. Keep provider lifecycle and health separate from household safety policy.
 Send the primary agent confirmed configuration or interface details, affected identifiers, and blockers as they arise.
 Return changed paths or findings, relevant requirement IDs, test results, and open dependencies.
+End every MCP Agent Mail message and reply with a separate final line: — Wiesiek
 """

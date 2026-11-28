@@ -28,15 +28,22 @@ approved requirement and interface and record the expected result before
 examining the implementation. Use an operator scenario for stakeholder
 validation when the change affects a household workflow.
 
+Jurek (`target_integration_tester`) owns software verification: static analysis,
+lint, unit, software integration and qualification checks in local or simulated
+environments. Hania (`end_user_validator`) exclusively owns system tests on
+production or other real deployment environments, including smoke, end-to-end,
+degradation, recovery and restoration checks, and provides operator validation.
+Live actions still require authorization for the exact candidate and target.
+
 ## Gate order
 
 | Gate | Required result | Role |
 | --- | --- | --- |
-| Candidate qualification | The applicable StrictDoc, backend and frontend CI checks pass for the candidate commit. Record the build version, image digest, target alias and configuration revision or redacted fingerprint. | Irena collects the references. Jurand maintains the executable checks. |
-| Isolated-target authorization and preflight | An authorized person approves the exact candidate, target and actions. Verify target compatibility, configuration validation and a usable backup and recovery path before installation. | Irena records authorization. Jurek verifies target and build. Basia checks the restoration baseline. |
-| System verification | Deploy and verify the candidate on the authorized target. Run applicable smoke, end-to-end, degradation and recovery scenarios. Record results against their requirement UIDs. Include operator evidence when required by the change. | Jurek records integration evidence, Basia records recovery evidence, and Hania records simulated operator acceptance. Kazek independently reviews safety-contract evidence. |
+| Candidate qualification | The applicable StrictDoc, backend and frontend CI checks pass for the candidate commit. Record the build version, image digest, target alias and configuration revision or redacted fingerprint. | Jurek verifies software qualification evidence. Irena collects the references. Jurand maintains the executable checks. |
+| Isolated-target authorization and preflight | An authorized person approves the exact candidate, target and actions. Verify target compatibility, configuration validation and a usable backup and recovery path before installation. | Irena records authorization. Hania verifies the target, build and restoration baseline. |
+| System verification | Deploy and verify the candidate on the authorized target. Run applicable smoke, end-to-end, degradation and recovery scenarios. Record results against their requirement UIDs. Include operator evidence when required by the change. | Hania records system, recovery, restoration and simulated operator acceptance evidence. Irena consolidates the evidence and unresolved findings. |
 | Household promotion | Required evidence passes for the same image digest. Review differences between test and household configurations and resolve their impact on the evidence. An authorized person approves the household target and actions. Verify the household configuration and recovery point before installation. | Irena presents the evidence for human decision. |
-| Post-deploy verification | Observe the running version, readiness and monitoring continuity using the authorized smoke checks. On failure, stop promotion and follow the agreed recovery procedure. Verify the restored version, configuration and active alarm state after recovery. | Jurek checks the running system. Basia verifies recovery if invoked. |
+| Post-deploy verification | Observe the running version, readiness and monitoring continuity using the authorized smoke checks. On failure, stop promotion and follow the agreed recovery procedure. Verify the restored version, configuration and active alarm state after recovery. | Hania checks the running system and verifies recovery if invoked. |
 
 ## Executable controls and evidence
 
