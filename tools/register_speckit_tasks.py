@@ -1,9 +1,11 @@
-"""Register dependency-annotated Spec Kit tasks and their blockers in Beads."""
+"""Publish structured Spec Kit task graphs and their blockers in Beads."""
 
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -11,9 +13,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from speckit_beads import FEATURE_PREFIX, TASK_LINE, ProjectionError, beads_command, task_markers
-
-DEPENDENCIES = re.compile(rb"[ \t]+<!-- depends: (none|T[0-9]{3,}(?:,[ \t]*T[0-9]{3,})*) -->[ \t]*$")
+FEATURE_PREFIX = re.compile(r"([0-9]{3,})(?:-|$)")
 SAFE_BEADS_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 FINGERPRINT_KEY = "speckit_task_fingerprint"
 TASK_METADATA = "speckit_task"
@@ -23,13 +23,26 @@ STORY_ID = re.compile(r"US[1-9][0-9]*")
 PHASES = {"setup", "foundation", "story", "polish", "convergence"}
 
 
+class ProjectionError(Exception):
+    """A proposed or published Beads graph violates the workflow contract."""
+
+
+def beads_command() -> str:
+    """Locate the Beads CLI, accepting the Windows command shim if needed."""
+    candidates = ("bd.exe", "bd.cmd") if os.name == "nt" else ("bd",)
+    for candidate in candidates:
+        if executable := shutil.which(candidate):
+            return executable
+    raise ProjectionError("Beads CLI not found on PATH")
+
+
 @dataclass(frozen=True)
 class Task:
     """The identity and direct prerequisites of one planned task."""
 
     description: str
     dependencies: tuple[str, ...]
-    phase: str | None = None
+    phase: str
     story: str | None = None
     files: tuple[str, ...] = ()
     requirements: tuple[str, ...] = ()
@@ -43,39 +56,12 @@ class Task:
     @property
     def fingerprint(self) -> str:
         """Bind the ID to the planned description independently of issue edits."""
-        if self.phase is None:
-            return hashlib.sha256(self.description.encode("utf-8")).hexdigest()
         return hash_json({"description": self.description, **self.metadata})
 
 
 def hash_json(value: object) -> str:
     """Hash a canonical JSON value for comparison across invocations."""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
-
-
-def read_graph(document: bytes) -> dict[str, Task]:
-    """Parse and validate the complete task graph before opening Beads."""
-    task_offsets = {offset: task_id for task_id, offset, _ in task_markers(document)}
-    tasks: dict[str, Task] = {}
-    offset = 0
-    for line in document.splitlines(keepends=True):
-        match = TASK_LINE.match(line)
-        if match and (task_id := task_offsets.get(offset + match.start(1))):
-            content = line[match.end():].strip()
-            depends = DEPENDENCIES.search(content)
-            if depends is None:
-                raise ProjectionError(f"{task_id}: expected a final <!-- depends: ... --> comment")
-            description = content[:depends.start()].strip().decode("utf-8")
-            if not description or "<!-- depends:" in description:
-                raise ProjectionError(f"{task_id}: expected a description and exactly one depends comment")
-            entries = depends[1].decode("ascii")
-            dependencies = () if entries == "none" else tuple(item.strip() for item in entries.split(","))
-            if len(dependencies) != len(set(dependencies)):
-                raise ProjectionError(f"{task_id}: duplicate dependency ID")
-            tasks[task_id] = Task(description, dependencies)
-        offset += len(line)
-
-    return ordered_graph(tasks)
 
 
 def ordered_graph(tasks: dict[str, Task]) -> dict[str, Task]:
@@ -198,14 +184,9 @@ def create_issue(
         args.extend(["--deps", ",".join(dependencies)])
     # Keep arbitrary Markdown out of the Windows command shim's arguments.
     try:
-        if task.phase is None:
-            result = bd_json(executable, directory, [
-                *args, "--metadata", json.dumps({FINGERPRINT_KEY: task.fingerprint}, separators=(",", ":")),
-            ], body=task.description)
-        else:
-            result = write_with_metadata(executable, directory, args, {
-                FINGERPRINT_KEY: task.fingerprint, TASK_METADATA: task.metadata,
-            }, body=task.description)
+        result = write_with_metadata(executable, directory, args, {
+            FINGERPRINT_KEY: task.fingerprint, TASK_METADATA: task.metadata,
+        }, body=task.description)
     except ProjectionError as error:
         if find_issue(executable, directory, reference, task) == issue_id:
             return issue_id, False
@@ -470,46 +451,38 @@ def publish_graph(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Publish, check, or explicitly import a feature task graph."""
+    """Publish or check the structured task graph for a feature directory."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tasks", type=Path, help="Feature directory, or an annotated tasks.md for legacy import")
-    mode = parser.add_mutually_exclusive_group()
+    parser.add_argument("feature_directory", type=Path, help="Numerically prefixed feature directory")
+    mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--stdin", action="store_true", help="Publish a JSON graph read from stdin")
     mode.add_argument("--check", action="store_true", help="Check and print the published Beads graph as JSON")
     parser.add_argument("--append", action="store_true", help="Append convergence tasks with --stdin")
     parser.add_argument("--require-closed", action="store_true", help="Require every task to be closed with --check")
     arguments = parser.parse_args(argv)
     try:
-        path = arguments.tasks.resolve()
+        path = arguments.feature_directory.resolve()
         if arguments.append and not arguments.stdin:
             raise ProjectionError("--append requires --stdin")
         if arguments.require_closed and not arguments.check:
             raise ProjectionError("--require-closed requires --check")
-        if arguments.stdin or arguments.check:
-            feature_dir = FEATURE_PREFIX.match(path.name)
-            if feature_dir is None or not path.is_dir():
-                raise ProjectionError("Expected a numerically prefixed feature directory")
-            revisions = artifact_revisions(path)
-            feature_id = feature_dir[1]
-            if arguments.stdin:
-                try:
-                    proposal = proposed_graph(json.load(sys.stdin))
-                except json.JSONDecodeError as error:
-                    raise ProjectionError(f"Invalid task graph JSON: {error}") from error
-                result = publish_graph(beads_command(), path, feature_id, revisions, proposal, arguments.append)
-            else:
-                result = check_graph(beads_command(), path, feature_id, revisions, arguments.require_closed)
-            print(json.dumps(result))
-            return 0
-        feature = FEATURE_PREFIX.match(path.parent.name)
-        if path.name != "tasks.md" or feature is None:
-            raise ProjectionError("Expected tasks.md inside a numerically prefixed feature directory")
-        tasks = read_graph(path.read_bytes())
-        created, edges = register(beads_command(), path.parent, feature[1], tasks)
+        feature_dir = FEATURE_PREFIX.match(path.name)
+        if feature_dir is None or not path.is_dir():
+            raise ProjectionError("Expected a numerically prefixed feature directory")
+        revisions = artifact_revisions(path)
+        feature_id = feature_dir[1]
+        if arguments.stdin:
+            try:
+                proposal = proposed_graph(json.load(sys.stdin))
+            except json.JSONDecodeError as error:
+                raise ProjectionError(f"Invalid task graph JSON: {error}") from error
+            result = publish_graph(beads_command(), path, feature_id, revisions, proposal, arguments.append)
+        else:
+            result = check_graph(beads_command(), path, feature_id, revisions, arguments.require_closed)
     except (OSError, UnicodeError, ProjectionError) as error:
         print(f"Spec Kit registration error: {error}", file=sys.stderr)
         return 2
-    print(f"Registered {len(tasks)} tasks: {created} created, {len(tasks) - created} reused, {edges} blockers added.")
+    print(json.dumps(result))
     return 0
 
 
