@@ -233,7 +233,7 @@ TITLE: Provider-owned installation parameters
 [TEXT]
 LEVEL: None
 STATEMENT: >>>
-The [source-selection contract](002-provider-selection-states/contracts/source-selection.md)
+The [LINK: ARCH-CONFIGURATION-MODEL-DOC, source-selection contract]
 and [LINK: ARCH-EXTERNAL-HAZARD-MONITORING-SEC-PROVIDER-SELECTION-AND-PARAMETERS, external-provider contract]
 define the single target model. `user_config.provider_parameters.<ProviderId>`
 shall contain only fields declared
@@ -265,7 +265,7 @@ editor offers provider names and "Wyłączone", reveals only selected-provider
 fields and keeps valid inactive draft values. Applied monitoring is published
 independently of the editor draft through `sensor.external_source_selection`;
 its `runtime_id` joins only same-start diagnostics. See the
-[monitoring presentation contract](002-provider-selection-states/contracts/monitoring-presentation.md).
+[LINK: ARCH-EXTERNAL-HAZARD-MONITORING-DOC, monitoring presentation contract].
 
 MQTT transport and publication policy are entirely system-owned. The user
 configuration has no MQTT section or retired-discovery cleanup list.

@@ -1,7 +1,7 @@
 # Qualifying heating input provenance
 
 This guide explains how an input producer can satisfy the existing
-[generic heating input contract](../HEATING_MONITOR_DELIVERY.md#generic-input-contract).
+[generic heating input contract](<Heating System Monitoring - Architecture.sdoc>).
 It adds no runtime fields, controller adapters or automatic rule admission.
 Use it before selecting a commissioned heating profile.
 

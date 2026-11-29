@@ -101,9 +101,10 @@ STATEMENT: >>>
 | M15b, Group B | External Hazard recovery: `ExternalRecoveryUnavailable` | Required actuator/postcondition checks and failed command/readback | Recovery for the affected H-EXT opening/proposal only |
 | M16, shared input | Entity Monitor: `InputMonitoringUnavailable` | One common-source incident; each consumer registers its dependency | Only explicitly bound H-TEMP, H-EXT, M03, or H-HEAT capability/subject |
 
-Class D and priority L3 apply to M11..M16. The matrix in
-[Fault Handling Plan](../FAULT_HANDLING_PLAN.md) defines each row's response,
-recovery, and degradation allocation. A diagnostic fault does not itself
+Class D and priority L3 apply to M11..M16. Response and recovery allocation
+are defined in [LINK: ARCH-RECOMMENDED-ACTIONS-AND-RECOVERY-DOC, Recommended Actions and Recovery];
+degradation allocation is defined in [LINK: ARCH-FAULT-DEGRADATION-AND-COVERAGE-DOC, Fault Degradation and Coverage].
+A diagnostic fault does not itself
 erase the hazard condition whose evaluation or recovery is impaired.
 
 M13 and M15b retain a separate `RecoveryCommand` contribution for a rejected

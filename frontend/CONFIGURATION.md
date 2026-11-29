@@ -212,7 +212,7 @@ dopuszczalnej przerwy, okna pomiarowego, minimalnej liczby próbek i maksymalneg
 odstępu między nimi. Dane muszą dotyczyć rzeczywistego grzania CO. CWU, obniżenie
 nastawy ani zakończenie żądania nie kasują aktywnej usterki. Po restarcie okno
 zbiera nowe pomiary, zachowując wcześniejszy alarm i całkowity czas oczekiwania.
-Wspólne pola i progi opisuje [kontrakt kontroli wydajności](../docs/HEATING_MONITOR_DELIVERY.md#flow-output-policies-and-observed-windows).
+Wspólne pola i progi opisuje [kontrakt kontroli wydajności](<../docs/features/Heating System Monitoring - Architecture.sdoc>).
 
 `availability_only` oznacza wyłącznie dostępność odczytu. Jeśli urządzenie
 dostarcza rzeczywisty czas obserwacji, można jawnie przypisać go przez
@@ -246,7 +246,7 @@ Polityki, czasy kwalifikacji i dowody dopuszczenia należą do konfiguracji
 systemowej. Nie zastępuj ich przykładowymi wartościami bez weryfikacji instalacji.
 
 Dokładne pola i krótki przykład są w
-[opisie konfiguracji ogrzewania](../docs/HEATING_MONITOR_DELIVERY.md#generic-input-contract)
+[opisie konfiguracji ogrzewania](<../docs/features/Heating System Monitoring - Architecture.sdoc>)
 oraz [szablonie YAML](../backend/config/user_config.example.yml).
 Po zastosowaniu konfiguracji sprawdź wejścia, ich jakość i wyłączone kontrole
 na stronie **Ogrzewanie**; sam dostępny odczyt nie potwierdza dostarczenia ciepła.

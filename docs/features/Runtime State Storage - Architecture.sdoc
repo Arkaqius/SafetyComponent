@@ -92,7 +92,7 @@ writer with one coalesced pending generation. Enqueue is not durable success.
 Generation-specific acknowledgement shall return to the application owner before
 it authorizes a recovery command or an indoor CLEAR requiring durable evidence.
 Notification durability failure shall not suppress current danger or independent
-response adapters. The [response isolation contract](004-safety-timing-alarm-retention/contracts/response-isolation.md)
+response adapters. The [LINK: ARCH-MOBILE-NOTIFICATION-DELIVERY-DOC, response isolation contract]
 preserves each owner's atomic store contract while separating I/O completion from
 fault-event admission; it does not introduce a cross-manager transaction.
 
@@ -134,7 +134,7 @@ source can be retried.
 An empty storage namespace does not prove a first indoor installation or release
 an independent gas restriction. The indoor owner shall require reviewed cold-start
 evidence and otherwise preserve uncertainty under the
-[indoor retention contract](004-safety-timing-alarm-retention/contracts/indoor-recovery-retention.md).
+[LINK: ARCH-INTERNAL-ENVIRONMENTAL-HAZARD-MONITORING-DOC, indoor retention contract].
 A clean indoor checkpoint likewise requires independent preceding-owner
 continuity evidence. A full process restart loses the bounded process witness;
 the owner shall then retain unknown history and fail-closed gas restriction.

@@ -307,20 +307,7 @@ python tools/register_speckit_tasks.py docs/features/<feature> --check
 ```
 
 The check confirms that the graph matches the current approved inputs before
-implementation. Treat previously written task lists as migration inputs.
-Consult Beads for work state and handoffs after migration.
-
-Features 003 and 004 were imported from their historical task lists. Their epics
-in Beads are `sc-sk36a813edd5f8d8b9281a` and `sc-skdc6a7c92d6a087f63e92`.
-To load the [migration snapshot](docs/features/beads-003-004.jsonl) into an
-initialized Beads workspace, run this command from the repository root:
-
-```powershell
-bd import docs/features/beads-003-004.jsonl
-```
-
-Use Beads for current status after import. The snapshot records historical
-checkboxes, dependencies and evidence pointers for the two features.
+implementation. Consult Beads for current work state and handoffs.
 
 Use `bd ready` to select work, `bd show <id>` to read its contract, and
 `bd update <id> --claim` as the assigned role with its own Beads actor.
