@@ -1,0 +1,704 @@
+[DOCUMENT]
+TITLE: Local AI workflow orchestrator requirements
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: REQUIREMENT
+  FIELDS:
+  - TITLE: UID
+    TYPE: String
+    REQUIRED: True
+  - TITLE: LAYER
+    TYPE: SingleChoice(STAKEHOLDER, SYS, SW)
+    REQUIRED: True
+  - TITLE: KIND
+    TYPE: SingleChoice(FUNCTIONAL, QUALITY, CONSTRAINT)
+    REQUIRED: True
+  - TITLE: SAFETY_GOALS
+    TYPE: String
+    REQUIRED: False
+  - TITLE: TITLE
+    TYPE: String
+    REQUIRED: True
+  - TITLE: STATEMENT
+    TYPE: String
+    REQUIRED: True
+  - TITLE: VERIFICATION
+    TYPE: String
+    REQUIRED: True
+  RELATIONS:
+  - TYPE: Parent
+    ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-STK-001
+LAYER: STAKEHOLDER
+KIND: FUNCTIONAL
+TITLE: Continue background work
+STATEMENT: The operator shall be able to run a scoped local workflow and recover its recorded progress after service restart.
+VERIFICATION: Stakeholder: Start a workflow, close the client, restart the services at a human decision, reconnect, and identify the same run and pending decision.
+
+[REQUIREMENT]
+UID: F005-STK-002
+LAYER: STAKEHOLDER
+KIND: QUALITY
+TITLE: Trust published artifacts
+STATEMENT: The operator shall be able to retrieve an unchanged published artifact and its provenance by stable identity.
+VERIFICATION: Stakeholder: Find an artifact by project, run, task, type and tags, download it, and compare its checksum with the published record.
+
+[REQUIREMENT]
+UID: F005-STK-003
+LAYER: STAKEHOLDER
+KIND: FUNCTIONAL
+TITLE: Control evidence-based progress
+STATEMENT: The operator shall be able to approve, reject or request corrections against identified evidence without overriding a failing deterministic gate.
+VERIFICATION: Stakeholder: Exercise each decision, a failing gate and changed evidence; confirm only a valid decision permits the applicable continuation.
+
+[REQUIREMENT]
+UID: F005-STK-004
+LAYER: STAKEHOLDER
+KIND: FUNCTIONAL
+TITLE: Use equivalent operator and agent controls
+STATEMENT: The operator and an authenticated agent client shall be able to inspect and control the same workflows through their respective interfaces.
+VERIFICATION: Stakeholder: Create and inspect a run in the UI, inspect and cancel it through MCP, and observe identical persisted state.
+
+[REQUIREMENT]
+UID: F005-STK-005
+LAYER: STAKEHOLDER
+KIND: FUNCTIONAL
+TITLE: Reuse local workflow tools
+STATEMENT: The operator shall be able to use an installed agent runtime, skills, StrictDoc and Beads within one workflow with recorded inputs and outputs.
+VERIFICATION: Stakeholder: Execute a representative workflow using all four integrations and follow its structured results to their artifacts.
+
+[REQUIREMENT]
+UID: F005-STK-006
+LAYER: STAKEHOLDER
+KIND: CONSTRAINT
+TITLE: Operate a separate local platform
+STATEMENT: The operator shall be able to operate the workflow platform on one local host with logical project separation and one configured operator identity independently of Home Assistant.
+VERIFICATION: Stakeholder: Start the platform on an isolated host without Home Assistant credentials, complete a workflow, and verify project-specific retrieval.
+
+[REQUIREMENT]
+UID: F005-SYS-001
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Create scoped runs
+STATEMENT: The platform shall create each run from a selected registered versioned Python workflow template with a stable identity, logical project, user-supplied scope and an immutable input revision identifying template version, parameters, tool configuration and referenced artifact versions; the template defines its gates and human review points whose evaluations and review requests are created during execution.
+VERIFICATION: System: Select a registered template through UI and MCP, create runs for two projects with scope and parameters, reject an unknown template or invalid parameters, and retrieve distinct identities, template-defined gate evaluations and review requests, and unchanged input revisions after restart.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-002
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Execute durable background workflows
+STATEMENT: The platform shall execute tasks without an attached client and retain run, stage, task, attempt, log and pending-decision records across a service restart with persistent volumes retained.
+VERIFICATION: System: Disconnect the client during execution, restart all services at a pending decision, and assert the same run, attempts, logs and pending decision remain accessible without automatic approval.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-003
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Bound retries and timeouts
+STATEMENT: The platform shall apply configured finite attempt limits and retry delays, declare an attempt timed out when elapsed time from its recorded start is greater than or equal to its configured per-attempt limit, and expose each attempt outcome including exhausted retries and timeouts.
+VERIFICATION: System: Run tasks that fail, time out and recover; assert no timeout just below the configured limit and timeout at and above it, attempt counts never exceed the configured total, no retry starts before its configured delay, and exhausted tasks cannot release dependent work.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-004
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Cancel workflow execution
+STATEMENT: The platform shall accept cancellation of a nonterminal run, invalidate its pending review actions, prevent new task dispatch after cancellation is recorded and expose completion of cancellation after managed running tasks stop.
+VERIFICATION: System: Cancel during task execution and during pending review; assert no subsequent tasks start, managed task processes stop, approval cannot revive the run and its terminal outcome is cancelled rather than successful.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-005
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Publish immutable artifacts
+STATEMENT: The platform shall publish each artifact under a stable identity with immutable bytes, SHA-256 checksum, project, run, task, type, tags, input revision and producer provenance.
+VERIFICATION: System: Publish and download artifacts; verify checksum and provenance, and reject replacement of a published identity with changed bytes or metadata.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-006
+LAYER: SYS
+KIND: QUALITY
+TITLE: Recover publication without duplication
+STATEMENT: The platform shall make a retried or resumed publication of the same logical task output and input revision resolve to one published artifact identity, including failure between object storage and metadata persistence.
+VERIFICATION: System: Interrupt publication before and after each storage boundary, restart and retry; assert exactly one discoverable published artifact for that output and no published record references absent or unverified bytes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-007
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Search and download artifacts
+STATEMENT: The platform shall search published artifacts by project, run, task, type and tags with combined filters restricting the result set and shall download the bytes associated with a selected identity.
+VERIFICATION: System: Seed intersecting project/run/task/type/tag fixtures; assert individual and combined filters return only matching records and each download matches its recorded SHA-256.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-008
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Bind gate results to exact evidence
+STATEMENT: The platform shall record every deterministic gate result as PASS, FAIL or HUMAN_REQUIRED with an explanatory reason against the exact input revision, evidence artifact identities and digests, and gate definition version.
+VERIFICATION: System: Execute each result category and inspect its revision and evidence binding; change a bound input, evidence item or gate version and confirm the earlier result cannot authorize progress.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-009
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Enforce gate outcomes
+STATEMENT: The platform shall release a gated successor only when every required deterministic gate is PASS or is HUMAN_REQUIRED with a valid approval for the same binding; any FAIL shall block release regardless of manual approval.
+VERIFICATION: System: Exercise PASS, FAIL and HUMAN_REQUIRED with approve, reject and no decision; assert FAIL never advances and HUMAN_REQUIRED advances only after valid approval.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-010
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Record human decisions
+STATEMENT: The platform shall accept approve, reject and request-corrections decisions for a pending human review with authenticated actor identity, timestamp, reason and the exact reviewed input revision and evidence set.
+VERIFICATION: System: Submit each decision and inspect its audit record; reject absent identity, reason or mismatched evidence without changing review state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-011
+LAYER: SYS
+KIND: QUALITY
+TITLE: Serialize competing decisions
+STATEMENT: The platform shall accept at most one effective decision per pending review revision, return the recorded outcome for an identical replay and reject a conflicting or stale decision without releasing duplicate work.
+VERIFICATION: System: Submit simultaneous approve and reject requests, then replay both; assert one effective decision and no more than one continuation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-012
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Invalidate changed review inputs
+STATEMENT: The platform shall require a new review binding and fresh gate evaluation when scope, parameters, workflow, tool configuration, gate definition or reviewed artifact identities or digests change.
+VERIFICATION: System: Change each bound element after approval; assert the earlier approval and gate results cannot release the revised successor.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-013
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Retain correction and rejection history
+STATEMENT: The platform shall end the run as rejected on reject and shall create a linked new revision in the same run on request corrections while retaining previous inputs, artifacts, gate results and decisions.
+VERIFICATION: System: Reject one review and request corrections on another; assert rejected successors do not run, corrections are linked to a distinct revision, and prior published outputs remain retrievable unchanged.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-014
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Provide operator workflow UI
+STATEMENT: The platform UI shall let the operator create a scoped project run, list runs, inspect stage and task states, logs and artifacts, cancel a run and submit each supported pending human decision.
+VERIFICATION: System: Complete those operations in the UI against a representative run, and verify controls and displayed outcomes agree with persisted application state.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-015
+LAYER: SYS
+KIND: CONSTRAINT
+TITLE: Expose FastMCP controls
+STATEMENT: The platform shall provide authenticated FastMCP operations for run creation, status, cancellation, artifact search, artifact download and human decisions using the same application rules as the UI.
+VERIFICATION: System: Perform each operation through FastMCP and the UI for matching fixtures; assert matching validation, state, evidence and authorization outcomes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-016
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Normalize integration results
+STATEMENT: The platform shall use a common adapter result contract identifying status, structured data, logs and input/output artifact references for agent runtime, skills, StrictDoc and Beads tasks.
+VERIFICATION: System: Run one task of each integration and inspect the same result categories and traceable artifact references on success and failure.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-005
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-017
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Run installed agent and skills
+STATEMENT: The platform shall execute a configured installed agent-runtime command and selected existing skills as real tasks using declared scope and inputs, capturing their outputs without selecting a required runtime vendor.
+VERIFICATION: System: Configure an installed runtime command and a repository skill, execute both, and inspect captured result artifacts, command configuration revision and exit status.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-005
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-018
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Integrate StrictDoc and Beads
+STATEMENT: The platform shall execute configured StrictDoc checks and Beads operations as tasks that preserve structured tool results and artifact references, with tool failure preventing a successful task outcome.
+VERIFICATION: System: Execute a valid and invalid StrictDoc check and a configured Beads operation in a disposable local workspace; inspect structured results and failure propagation.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-005
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-019
+LAYER: SYS
+KIND: CONSTRAINT
+TITLE: Use deterministic Python gates
+STATEMENT: The platform shall evaluate workflow quality gates through versioned Python functions or pytest checks with declared input artifacts and reproducible expected conditions.
+VERIFICATION: System: Repeat each configured gate with identical fixture inputs and version, assert identical classification and evidence binding, and inspect captured pytest or function output.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-020
+LAYER: SYS
+KIND: CONSTRAINT
+TITLE: Use local durable infrastructure
+STATEMENT: The platform shall use Prefect OSS with PostgreSQL for Python background workflow orchestration, PostgreSQL artifact metadata and a local S3-compatible object store for artifact bytes.
+VERIFICATION: System: Inspect deployed local service configuration and execute a workflow with published artifacts; verify state, metadata and bytes persist through restart in their designated stores.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-006
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-021
+LAYER: SYS
+KIND: CONSTRAINT
+TITLE: Package single-host operation
+STATEMENT: The platform shall be startable through Docker Compose on one host with persistent volumes and one environment configuration surface for service endpoints, storage, command runtime and operator credentials.
+VERIFICATION: System: Start a clean isolated Compose deployment from its documented environment configuration, execute a run, recreate containers with volumes retained and recover the same state and artifacts.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-006
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-022
+LAYER: SYS
+KIND: QUALITY
+TITLE: Authenticate operator surfaces
+STATEMENT: The platform shall authenticate UI, application API, FastMCP, artifact search and downloads using configured operator credentials and shall reject unauthenticated access without disclosing run data or changing state.
+VERIFICATION: System: Exercise all surfaces with absent, invalid and valid credentials; assert only valid credentials permit data access or mutations and review identity matches the configured operator.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-023
+LAYER: SYS
+KIND: CONSTRAINT
+TITLE: Keep household runtime independent
+STATEMENT: The platform shall operate without changing SafetyComponent Home Assistant runtime contracts, credentials, configuration or household actuator state and shall keep its data and services separate from that runtime.
+VERIFICATION: System: Run the representative workflow in an isolated workspace with no Home Assistant access; compare SafetyComponent runtime/configuration fixtures before and after and assert no change.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-006
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-024
+LAYER: SYS
+KIND: QUALITY
+TITLE: Complete a recoverable workflow
+STATEMENT: The platform shall support a single workflow from scoped run creation through real adapter tasks, artifact publication, deterministic gates, mandatory human review even for PASS, and approved continuation to a recorded terminal outcome.
+VERIFICATION: System: In separate approval and request-corrections cases, restart services twice while review is pending and replay the submitted decision twice. For approval assert one terminal outcome and one continuation; for corrections assert one new revision and fresh review before approval. In both cases assert one published identity per logical output and no duplicated completed task or accepted decision.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-001
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Create scoped runs
+STATEMENT: The run application service shall resolve a registered Python template, validate its parameters and persist the run identity, project, scope and input revision with the template version before scheduling its first task.
+VERIFICATION: Integration: Reject a missing project or scope, unknown template or invalid parameters; create two valid runs and assert persisted inputs and template version precede task dispatch and remain pinned when a newer template is registered.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-002
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Execute durable background workflows
+STATEMENT: The workflow execution service shall restore persisted orchestration state and references after restart without rerunning a completed task solely because a client disconnected or a service restarted.
+VERIFICATION: Integration: Restart the worker and application at a completed task and at a pending human decision; assert completed tasks are not redispatched and pending state is preserved.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-003
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Bound retries and timeouts
+STATEMENT: The execution service shall record attempt count, start, deadline, end and outcome and prevent dependent tasks from starting while a required task has failed or timed out.
+VERIFICATION: Integration: Use a controlled clock and failing command; assert deadline expiry terminates the managed attempt, retry boundaries hold, and exhausted failure blocks successors.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-004
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Cancel workflow execution
+STATEMENT: The execution service shall persist cancellation intent, invalidate pending review actions, propagate cancellation to managed task execution and withhold the cancelled terminal state until managed attempts have stopped.
+VERIFICATION: Integration: Cancel while a task runs and restart during cancellation; assert cancellation survives restart, no successor starts and managed execution terminates.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-005
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Publish immutable artifacts
+STATEMENT: The artifact service shall bind an immutable metadata record and content digest to each published artifact identity and reject mutation of that record or its content.
+VERIFICATION: Integration: Publish, retrieve, and attempt overwrite of bytes and metadata; assert original identity, metadata and digest remain unchanged.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-005
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-006
+LAYER: SW
+KIND: QUALITY
+TITLE: Recover publication without duplication
+STATEMENT: The artifact service shall reconcile partial publication using a stable logical publication key and expose an artifact as published only after both verified content and committed metadata exist.
+VERIFICATION: Integration: Inject object-write, metadata-commit and lost-response failures; replay the same publication, assert one identity and complete bytes, and reject different bytes under the same key.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-006
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-007
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Search and download artifacts
+STATEMENT: The artifact query service shall apply all supplied filters to committed published metadata and resolve downloads through the selected immutable artifact identity.
+VERIFICATION: Integration: Assert combined filters intersect, missing identities return an explicit absence result, and incomplete publications never appear as published results.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-007
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-008
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Bind gate results to exact evidence
+STATEMENT: The gate service shall validate the complete evidence binding before recording or consuming a result and shall treat absent, malformed, errored or timed-out gate execution as blocking failure.
+VERIFICATION: Integration: Supply three valid outcomes, missing evidence, malformed output, exception and timeout; assert only valid matching results are consumable and all error cases block.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-008
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-009
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Enforce gate outcomes
+STATEMENT: The transition service shall evaluate required gate outcomes and matching decisions in the same persisted transition that releases dependent work.
+VERIFICATION: Integration: Test all gate/decision combinations including mixed PASS and FAIL; assert an approval request cannot override FAIL and each successor is released at most once.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-009
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-010
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Record human decisions
+STATEMENT: The review application service shall derive actor identity from authenticated credentials, require a nonblank reason, assign a service timestamp and persist the decision with the reviewed binding.
+VERIFICATION: Integration: Attempt actor spoofing, missing reasons and mismatched bindings; assert rejection or trusted identity replacement and an unchanged pending review for invalid requests.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-010
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-011
+LAYER: SW
+KIND: QUALITY
+TITLE: Serialize competing decisions
+STATEMENT: The review service shall atomically validate pending revision, record the decision and schedule the authorized transition with an idempotency identity.
+VERIFICATION: Integration: Race two decisions and replay after lost responses and restart; assert one audit outcome, deterministic replay and no duplicated successor dispatch.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-011
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-012
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Invalidate changed review inputs
+STATEMENT: The revision service shall create a new immutable input revision for a bound-input change and prevent reuse of previous gate results or decisions as authorization for that revision.
+VERIFICATION: Integration: Mutate each binding category and attempt continuation with the old approval; assert refusal until new gate results and any required decision exist.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-012
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-013
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Retain correction and rejection history
+STATEMENT: The revision service shall preserve review history, associate corrections with the requesting decision, end rejected runs without successor dispatch and apply gate and review rules anew before releasing corrected work.
+VERIFICATION: Integration: Execute approve after a correction request using the old review identity; assert refusal, unchanged historical artifacts and fresh gates for the corrected revision.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-013
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-014
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Provide operator workflow UI
+STATEMENT: The UI service shall expose run creation, listing, detail, cancellation, artifact search/download and human review actions through the shared workflow application services.
+VERIFICATION: Integration: Exercise UI action contracts and assert each displays application validation errors, current state and the selected immutable evidence binding before decision submission.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-014
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-015
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Expose FastMCP controls
+STATEMENT: The FastMCP adapter shall delegate each exposed operation to the same application services used by the UI and return stable run, artifact and review identities.
+VERIFICATION: Integration: Invoke equivalent UI and MCP operations including invalid approvals and replay; assert identical domain results and no alternate gate bypass.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-015
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-016
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Normalize integration results
+STATEMENT: The integration adapter layer shall validate normalized task results and persist structured results and logs with references to exact input and output artifacts.
+VERIFICATION: Integration: Supply successful, failed and malformed results from each adapter; assert contract validation and no successful task completion from malformed results.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-016
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-017
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Run installed agent and skills
+STATEMENT: The command and skill adapters shall pass the declared scope, versioned skill content and input artifact references to the configured runtime and convert process exit, timeout and cancellation into task outcomes.
+VERIFICATION: Integration: Execute a real local fixture command that consumes a skill and artifact; verify arguments, captured bytes, nonzero exit, timeout and cancellation rather than a stub-only success path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-017
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-018
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Integrate StrictDoc and Beads
+STATEMENT: The StrictDoc and Beads adapters shall record tool configuration version, request, exit outcome, structured response and output artifacts under the common adapter contract.
+VERIFICATION: Integration: Invoke the installed tools in a disposable fixture, assert valid/invalid StrictDoc outcomes and Beads result parsing, and reject missing tools or malformed responses as task failure.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-018
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-019
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Use deterministic Python gates
+STATEMENT: The Python gate adapter shall capture executable version, declared inputs, classification and diagnostic evidence without accepting an unvalidated agent assertion as a gate result.
+VERIFICATION: Integration: Run a passing check, failing check and explicit HUMAN_REQUIRED check; assert repeatable outcomes and rejection of agent-generated PASS text that was not produced by configured gate execution.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-019
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-020
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Use local durable infrastructure
+STATEMENT: The orchestration and persistence adapters shall route workflow state to Prefect OSS with PostgreSQL, searchable artifact metadata to PostgreSQL and artifact content to the configured S3-compatible local store.
+VERIFICATION: Integration: With the configured services, persist and recover a run and artifact; inspect that metadata and bytes use the designated stores and no external orchestration service is required.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-020
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-021
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Package single-host operation
+STATEMENT: The deployment package shall declare persistent volumes for required durable services and obtain installation settings and credentials from one operator-supplied environment configuration without embedding secret values.
+VERIFICATION: Static and integration: Inspect Compose/environment references for all required settings and durable mounts; recreate containers and assert persisted workflow, review and artifact retrieval.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-021
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-022
+LAYER: SW
+KIND: QUALITY
+TITLE: Authenticate operator surfaces
+STATEMENT: The authentication boundary shall enforce configured basic authentication for HTTP surfaces and bind every decision to the authenticated configured operator identity rather than a caller-supplied actor field.
+VERIFICATION: Integration: Attempt unauthorized reads, downloads, run mutations and decisions on UI/API/MCP paths; assert refusal, no data leakage or state change, and trusted actor attribution for valid decisions.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-022
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-023
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Keep household runtime independent
+STATEMENT: The deployment and adapter configuration shall isolate platform persistence and execution workspaces from the household runtime and shall require no Home Assistant service or actuator integration.
+VERIFICATION: Static and integration: Inspect service dependencies and default commands, then run isolated workflow fixtures and assert no household runtime/configuration writes or Home Assistant calls.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-023
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-024
+LAYER: SW
+KIND: QUALITY
+TITLE: Complete a recoverable workflow
+STATEMENT: The workflow application shall preserve run-to-task-to-artifact-to-gate-to-decision provenance through resumed execution and expose the final outcome through UI and MCP.
+VERIFICATION: Integration: Run the complete fixture across service restart and replay, traverse every provenance link, and assert exactly one authorized continuation and unchanged published artifact checksums.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-024
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-025
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Require final human acceptance
+STATEMENT: The platform's representative scoped-agent workflow shall enter human review after deterministic evaluation and shall record a successful terminal outcome only after an authenticated approval of its current evidence with no required gate in FAIL.
+VERIFICATION: System: Run PASS and HUMAN_REQUIRED fixtures without a decision; assert neither completes successfully. Approve current evidence and assert one successful terminal outcome; reject or request corrections and assert no successful terminal outcome for that revision.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-025
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Enforce final human acceptance
+STATEMENT: The workflow application shall require a current effective approval in addition to satisfied gate rules before committing successful completion of the representative scoped-agent workflow.
+VERIFICATION: Integration: Attempt terminal success with PASS only, undecided HUMAN_REQUIRED, rejected evidence, stale approval and FAIL plus approval; assert refusal in every case and success only for a valid current approval with satisfied gates.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-025
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SYS-026
+LAYER: SYS
+KIND: QUALITY
+TITLE: Localize operator-facing messages
+STATEMENT: The platform shall provide equivalent Polish, English and German operator-facing labels, status explanations and validation messages while preserving language-independent runtime identities and raw state codes.
+VERIFICATION: System: Complete the representative UI journey in each locale and compare available actions, status meanings and validation messages; assert unchanged run, artifact and review identities and raw states.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-STK-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: F005-SW-026
+LAYER: SW
+KIND: QUALITY
+TITLE: Preserve runtime translation parity
+STATEMENT: The presentation layer shall resolve all operator-facing message keys in Polish, English and German without translating persisted identities or raw state codes.
+VERIFICATION: Static and integration: Compare locale key sets for equality and render success, failure, pending review and stale-decision fixtures in each locale; assert no missing keys and identical persisted identities and state codes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-026
+  ROLE: Refines
+

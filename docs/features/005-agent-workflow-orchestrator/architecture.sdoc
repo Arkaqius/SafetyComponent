@@ -1,0 +1,206 @@
+[DOCUMENT]
+TITLE: Local AI workflow orchestrator architecture decisions
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: ADR
+  FIELDS:
+  - TITLE: UID
+    TYPE: String
+    REQUIRED: True
+  - TITLE: TITLE
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONTEXT
+    TYPE: String
+    REQUIRED: True
+  - TITLE: DECISION
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONSEQUENCES
+    TYPE: String
+    REQUIRED: True
+  RELATIONS:
+  - TYPE: Parent
+    ROLE: Addresses
+- TAG: NO_ADR
+  FIELDS:
+  - TITLE: RATIONALE
+    TYPE: String
+    REQUIRED: True
+
+[ADR]
+UID: F005-ADR-001
+TITLE: Isolate the orchestrator product and persistent infrastructure
+CONTEXT: The platform is a separate single-host product temporarily hosted in SafetyComponent. Reusing the AppDaemon process, household configuration or current frontend deployment would introduce dependencies absent from the approved scope. Separate repositories would impede the requested initial local development.
+DECISION: Place the product under orchestrator/backend, orchestrator/frontend and orchestrator/compose.yaml with its own dependencies, migrations, tests and workspaces. Use Python 3.12 and typed FastAPI application services, SQLAlchemy 2, Alembic and psycopg for application persistence; React, TypeScript and Vite for the operator UI. Use local Prefect OSS 3 and PostgreSQL, with separate application and Prefect databases and users. Use SeaweedFS S3-compatible local object storage. Only the authenticated application surface is host-published by default; Prefect, PostgreSQL and S3 remain on private Compose networking. Define persistent database, object-store metadata/content and execution-workspace mounts and read operator settings from one uncommitted environment configuration. Pin exact resolved dependencies and container digests for a candidate and apply each database owner's migrations separately.
+CONSEQUENCES: Existing Home Assistant installation settings, MQTT topics, entities and actuators require no migration. Read-only integration fixtures can use declared skill inputs without mounting household configuration. Logical project scoping is enforced in application queries; it is not a production tenancy boundary. Dependency locking and Compose recreation tests establish compatibility for the actual candidate, rather than assuming Python or image-family compatibility establishes runtime correctness.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-020
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-020
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-021
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-023
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-002
+TITLE: Make application transitions durable across short Prefect segments
+CONTEXT: Prefect executes Python workflows and tracks tasks, but its task-state propagation is eventually consistent. A blocking pause retains execution resources; suspension requires deployment and persisted results and can re-enter Python code. Neither primitive atomically commits application reviews and continuation. A client-connected coroutine cannot provide restart durability.
+DECISION: Treat application PostgreSQL as authoritative for run, revision, task, attempt, log, review and transition records; retain linked Prefect flow and task identifiers for orchestration observability. Execute versioned registered Python templates in short Prefect deployment segments that commit durable application checkpoints and return at a human boundary. Commit the review or cancellation transition and a unique durable outbox event in the same application transaction. The dispatcher launches the next deployment segment using the stable transition ID as Prefect idempotency key and records its Prefect ID. Reconcile unsent or ambiguously acknowledged events after restart, checking an existing flow before redispatch. Each segment checks current run state, revision, transition ID and execution lease under the same run lock before dispatching managed work. A consumed transition cannot start the same logical successor twice. Final human approval commits QUEUED and one finalization outbox event; the finite finalization segment rechecks current approval, evidence and cancellation under the run lock and commits COMPLETED without rerunning previous tasks or publications.
+CONSEQUENCES: An application run can contain multiple Prefect flow runs; a completed Prefect segment does not mean the application run is accepted. No worker waits throughout human review. Outbox delivery is at least once, while unique transition claims and task checkpoints prevent duplicate logical continuation. Crash after process effects but before durable acknowledgement can repeat agent execution; external irreversible side effects are outside this scope. Recovery preserves attempt history and reconciles stale leases and uncertain process outcomes before permitting another bounded attempt. Fault-injection tests cover database commit, dispatch request, Prefect acceptance and acknowledgement boundaries.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-001
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-002
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-011
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-002
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-024
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-003
+TITLE: Publish verified immutable content before catalog visibility
+CONTEXT: PostgreSQL and S3 have no shared transaction. A successful object write followed by a database failure can leave an orphan, while publishing metadata first can expose absent bytes. A prior HEAD followed by unconditional PUT is unsafe under concurrency. S3-compatible products require explicit capability verification.
+DECISION: Define a unique logical publication key from project, run, task, input revision and output slot, excluding attempt number. Reserve one stable artifact identity and immutable metadata fingerprint under a PostgreSQL uniqueness constraint. Compute SHA-256 from the output bytes; create a content-addressed object with conditional PutObject If-None-Match:*. On an existing object response, retrieve and verify exact length and SHA-256 instead of overwriting. Verify newly stored bytes by retrieval before committing PUBLISHED catalog visibility. Recovery resumes the same reservation, object key and identity after either store boundary; changed bytes or metadata for the logical key are a conflict. Discovery includes only PUBLISHED entries. Object download passes through the authenticated application and uses the immutable key. Use SeaweedFS 4.56 as the researched local-store baseline, pin its candidate image digest and qualify concurrent conditional writes before accepting that candidate.
+CONSEQUENCES: An unreferenced object or reserved metadata row is recoverable and never constitutes published evidence. Checksums are SHA-256 values rather than S3 ETags. The application has no replacement or deletion route for published artifacts; storage credentials are private and unavailable to runtime tasks. Operator administrative storage mutation lies outside ordinary application guarantees and is detected by retrieval verification. Database/object-store outage or digest mismatch fails publication and prevents gate release. Automatic orphan cleanup and retention are outside this acceptance scope.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-005
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-006
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-007
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-005
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-006
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-004
+TITLE: Share application rules and authenticated identity across UI and MCP
+CONTEXT: Separate tool and UI business logic could disagree about review validity, project scoping or cancellation. FastMCP HTTP authentication normally uses bearer providers, while the approved baseline requires configured basic authentication. FastAPI route dependencies alone do not automatically protect mounted ASGI applications or static content.
+DECISION: Serve the UI, /api/v1 REST endpoints, artifact content and curated FastMCP HTTP tools through one outer ASGI Basic authentication boundary. Mount FastMCP's HTTP application with its lifespan combined with application startup and shutdown. Derive a trusted configured operator principal for every request and tool call; never accept an actor supplied in tool arguments or a request body. Both transports invoke the same typed application services and validators. Protect every host-exposed path, reject missing or malformed credentials before application access, use a same-origin UI and validate Origin on state-changing browser requests. MCP clients must support an explicitly configured Basic Authorization header; OAuth discovery is not claimed. Persist mutation idempotency keys and canonical request fingerprints, return the recorded result for identical replay and a conflict for a different request under the same key. Keep internal service ports private.
+CONSEQUENCES: UI/API/MCP authorization, gate and concurrency tests share fixtures and expected persisted outcomes. FastMCP's default unauthenticated inner app is acceptable only inside the enforced outer boundary; direct server reachability is prohibited by packaging. Credential possession identifies the one configured operator, including delegated MCP decisions; this baseline does not attest physical human presence. Do not copy credentials into prompts, logs or provenance. Bind local HTTP to loopback by default and require transport protection before configuring remote access.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-014
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-015
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-022
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-014
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-015
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-022
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-005
+TITLE: Execute configured local tools through bounded process adapters
+CONTEXT: An installed runtime is required without selecting a model or runtime vendor. Skills are trusted versioned inputs, not an orchestration service. Tool exit and output parsing failures cannot be interpreted as positive evidence. Prefect retries alone do not enforce the application's total attempts or stop a spawned command process.
+DECISION: Use separate runtime/skill, StrictDoc, Beads and deterministic Python-gate adapters with a common versioned request/result contract containing status, structured data, logs and input/output artifact references. Execute configured argument vectors without shell interpolation in per-run revision workspaces. Bind executable/configuration identity, skill bytes or digest, declared scope and input references to the input revision. Persist an attempt before spawn, enforce its configured elapsed-time boundary at greater-than-or-equal, capture stdout/stderr durably and map process exit, malformed output, timeout and cancellation explicitly. Prefect tasks coordinate execution, but application attempt limits and persisted retry-not-before values are authoritative; disable independent nested flow retries that could multiply attempts. Manage process groups, terminate and reap descendants on timeout/cancellation, and reconcile uncertain process ownership after restart before retry. Cancellation serializes with review and task dispatch under the run lock and becomes CANCELLED only after managed work stops.
+CONSEQUENCES: Each integration has provider-specific contract tests plus real local command acceptance; stub-only success is insufficient. A disposable Beads fixture avoids changing repository task state in adapter tests. StrictDoc validation uses the declared installed version and emits reproducible structured evidence. A failed gate execution or invalid classification is FAIL with diagnostics, never PASS. A deterministic failing verdict can reach review for corrections or rejection, while exhausted task execution fails the run. There is no promise of exactly-once runtime invocation or hostile-code sandboxing.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-003
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-004
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-003
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-004
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-016
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-017
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-018
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-019
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-006
+TITLE: Bind gates and human decisions to immutable revisions
+CONTEXT: Approval against a mutable run pointer permits stale acceptance. Concurrent decisions and replay can cause duplicate work unless review state and transitions are serialized. The representative workflow requires human acceptance even when every deterministic gate passes.
+DECISION: Canonically encode and hash the immutable binding of input revision, template version, tool/skill configuration, gate-definition version and sorted artifact identities with SHA-256 digests. Store gate evaluations and reviews against that binding. Accept a review command only with the current binding digest, expected review version, nonblank reason and authenticated operator principal. Lock the run and review, enforce at most one effective decision per review revision, and atomically record audit data, state transition and outbox continuation when applicable. Reject stale, conflicting or cancelled decisions; identical replay returns its recorded outcome. Gate FAIL prohibits approval; HUMAN_REQUIRED permits release only with valid approval. The representative final review is mandatory for PASS and HUMAN_REQUIRED alike. Reject ends the run as REJECTED. Request corrections creates one linked immutable input revision within the same run, retains previous artifacts and audit records and requires fresh gates and review. A failed gate still permits correction or rejection.
+CONSEQUENCES: Supported scope, parameter, artifact and tool-profile changes create a new immutable input revision and fresh evaluation/review within the pinned template, invalidating prior authority without editing history. Template or gate code/version mutation is refused; changed registered versions require a new run with a distinct binding. Verification exercises positive supported rebinding and genuinely different workflow/gate bindings and proves that neither can reuse an earlier gate or decision as authority. Successful final acceptance requires a current approval and satisfied deterministic gate rules in the same transaction. UI and MCP expose pending review, binding, gate rationale and stale/conflict errors consistently. Database constraints, lock-race tests and restart/replay tests cover both approve and correction paths, including two restarts per human-in-the-loop acceptance path.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-008
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-009
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-010
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-011
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-012
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-013
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-025
+  ROLE: Addresses
+
+[ADR]
+UID: F005-ADR-007
+TITLE: Keep presentation and verification independent of runtime identifiers
+CONTEXT: A Polish operator journey and English/German parity are required, while raw state codes and stable identities are shared across UI, tools and persistence. Software tests alone do not establish that a candidate works on an authorized deployment target.
+DECISION: Keep translated labels and validation explanations in equal-key Polish, English and German locale dictionaries; persist only language-independent states and identities. Present application run state rather than treating Prefect's segment state as acceptance. Use stable REST/MCP contracts, cursor-based log retrieval and artifact filters that combine by intersection. Maintain static, unit and integration verification for SW requirements, system scenarios for SYS requirements and stakeholder journeys for stakeholder requirements in verification.json and quickstart.md. Bind execution evidence to the exact candidate revision, dependency/image manifest, environment and target. Assign local software verification to Jurek and real-target/system/operator verification to Hania with explicit target authorization, allowed actions and restoration checks before execution.
+CONSEQUENCES: Required UI states include pending review, failed gate, exhausted task, cancellation, stale evidence, correction history and final acceptance in all three languages. Polling, page sizes, worker concurrency and upload limits are tunable engineering settings, not additional acceptance requirements. The single-host restart exercise retains volumes and does not establish host-loss recovery, high availability or backup guarantees. Planning records expected results separately from observed execution evidence and cannot authorize deployment.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F005-SYS-024
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-025
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SYS-026
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-007
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F005-SW-026
+  ROLE: Addresses
