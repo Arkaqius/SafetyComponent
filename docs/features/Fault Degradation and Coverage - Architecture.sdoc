@@ -150,7 +150,7 @@ Their health recovery cannot release a live-source restriction. Applied selectio
 and same-start `runtime_id` truth shall distinguish explicit disabled monitoring
 from unavailable or unknown configuration; all-disabled or synthetic-only inputs
 shall not imply full real monitoring coverage. See the
-[synthetic boundary](002-provider-selection-states/contracts/synthetic-provider.md).
+[LINK: ARCH-EXTERNAL-HAZARD-MONITORING-DOC, synthetic boundary].
 <<<
 
 [[/SECTION]]

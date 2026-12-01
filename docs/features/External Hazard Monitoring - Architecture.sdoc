@@ -23,12 +23,11 @@ STATEMENT: >>>
 
 **System component ID:** `C-EXT`
 
-The [selection specification](002-provider-selection-states/spec.md) defines
-the operator outcomes and supersedes the former selection compatibility model.
+The [LINK: ARCH-CONFIGURATION-MODEL-DOC, Configuration Model] defines
+explicit provider selection and the target configuration.
 [ADR-0001](../adr/0001-external-provider-plugins.md) records the provider boundary.
-The [source-selection contract](002-provider-selection-states/contracts/source-selection.md)
-defines the explicit target configuration. This document defines the
-required integration contract; it is not evidence of deployment.
+This document defines the required integration contract; it is not evidence
+of deployment.
 <<<
 
 [[SECTION]]
@@ -976,7 +975,7 @@ provider telemetry. Disabled sections remain visible, muted and labelled
 selected live feed may supply a real zero-warning indication. Disabled,
 unconfigured, unsupported, waiting, stale/unavailable and synthetic meanings
 remain distinct. See the
-[monitoring contract](002-provider-selection-states/contracts/monitoring-presentation.md).
+[LINK: ARCH-EXTERNAL-HAZARD-MONITORING-DOC, monitoring contract].
 
 `GermanyDummyWarningsApiComponent` declares DE applicability, wind-only scope,
 `data_kind: synthetic` and `transport_kind: none`. Its parameters are a non-empty
@@ -992,7 +991,7 @@ results shall never enter live health/evidence caches, real H/D contributors,
 degradation requalification, real coverage, notifications or recovery proposals.
 Normal live handlers shall reject synthetic definitions defensively. Every preview
 and its warnings shall be visibly test-labelled. See the
-[synthetic-provider contract](002-provider-selection-states/contracts/synthetic-provider.md).
+[LINK: ARCH-EXTERNAL-HAZARD-MONITORING-DOC, synthetic-provider contract].
 <<<
 
 [[/SECTION]]

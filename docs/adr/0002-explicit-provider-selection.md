@@ -56,9 +56,7 @@ household-policy ownership remain controlling.
 
 ## References
 
-- [Feature specification](../features/002-provider-selection-states/spec.md)
-- [Implementation plan](../features/002-provider-selection-states/plan.md)
-- [Source selection contract](../features/002-provider-selection-states/contracts/source-selection.md)
-- [Monitoring presentation contract](../features/002-provider-selection-states/contracts/monitoring-presentation.md)
-- [Synthetic provider contract](../features/002-provider-selection-states/contracts/synthetic-provider.md)
+- [External Hazard Monitoring architecture](<../features/External Hazard Monitoring - Architecture.sdoc>)
+- [Configuration Model architecture](<../features/Configuration Model - Architecture.sdoc>)
+
 - [ADR-0001](0001-external-provider-plugins.md)

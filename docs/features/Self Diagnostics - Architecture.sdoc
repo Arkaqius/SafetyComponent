@@ -57,7 +57,7 @@ shall not affect real H/D state, degradation qualification, safety coverage,
 notifications or recovery. Applied selection is independently published through
 `sensor.external_source_selection`, including a per-start `runtime_id`; retained
 health from another start cannot override an explicit disabled choice. See the
-[selection and presentation contract](002-provider-selection-states/contracts/monitoring-presentation.md).
+[LINK: ARCH-EXTERNAL-HAZARD-MONITORING-DOC, selection and presentation contract].
 
 `SafetyAppHealth` is one L2 diagnostic fault with distinct contributors for
 startup, MQTT publication, mobile delivery, local outputs, persistence,

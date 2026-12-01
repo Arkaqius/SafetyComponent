@@ -72,7 +72,6 @@ national service. Saving configuration remains separate from authorized restart.
 
 ## References
 
-- [Feature specification](../features/001-external-provider-plugins/spec.md)
 - [SYS external-hazard requirements, section 8.3.6](<../sys/SafetyConcept - SYS.sdoc>)
 - [SSRD external-hazard requirements](<../sys/SafetyComponent - SSRD.sdoc>)
 - [External Hazard Monitoring architecture](<../features/External Hazard Monitoring - Architecture.sdoc>)

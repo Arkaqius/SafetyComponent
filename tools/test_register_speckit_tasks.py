@@ -10,18 +10,11 @@ import pytest
 
 import register_speckit_tasks
 
-TASKS = (
-    b"# Example\n"
-    b"- [ ] T003 Run integration <!-- depends: T001,T002 -->\r\n"
-    b"`<!-- depends: none -->` in prose\n"
-    b"```markdown\n- [ ] T999 Example without annotation\n```\n"
-    b"- [x] T001 Inspect input `%PATH% & echo !` <!-- depends: none -->\n"
-    b"- [ ] T002 Review output <!-- depends: T001 -->\n"
-)
+HISTORICAL_TASKS = b"# Historical task record\n- [x] T001 Preserve original evidence\n"
 
 
 class FixtureBeads:
-    """The CLI operations used by the importer, backed only by test dictionaries."""
+    """The CLI operations used by the registrar, backed only by test dictionaries."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -107,7 +100,8 @@ class FixtureBeads:
 def tasks_and_beads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, FixtureBeads]:
     path = tmp_path / "901-fixture" / "tasks.md"
     path.parent.mkdir()
-    path.write_bytes(TASKS)
+    path.write_bytes(HISTORICAL_TASKS)
+    (path.parent / "plan.md").write_text("Approved plan", encoding="utf-8")
     beads = FixtureBeads(path.parent)
     monkeypatch.setattr(register_speckit_tasks, "beads_command", lambda: "fixture-bd")
     monkeypatch.setattr(register_speckit_tasks.subprocess, "run", beads.run)
@@ -115,12 +109,14 @@ def tasks_and_beads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pa
 
 
 def test_register_creates_tasks_with_prerequisites_and_preserves_status_on_retry(
-    tasks_and_beads: tuple[Path, FixtureBeads], capsys: pytest.CaptureFixture[str],
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path, beads = tasks_and_beads
-    assert register_speckit_tasks.main([str(path)]) == 0
-    assert "3 created, 0 reused, 3 blockers added" in capsys.readouterr().out
-    assert beads.writes == ["spec/901/T001", "spec/901/T002", "spec/901/T003"]
+    tasks = [structured_task("T003", ["T001", "T002"]),
+             {**structured_task("T001", []), "description": "Inspect input `%PATH% & echo !`"},
+             structured_task("T002", ["T001"])]
+    assert publish(path.parent, monkeypatch, tasks) == 0
+    assert beads.writes == ["spec/901/T001", "spec/901/T002", "spec/901/T003", "spec/901/graph"]
     first = beads.issue("T001")
     second = beads.issue("T002")
     third = beads.issue("T003")
@@ -128,15 +124,13 @@ def test_register_creates_tasks_with_prerequisites_and_preserves_status_on_retry
     assert first["status"] == "open"
     assert beads.edges[third["id"]] == {first["id"]: "blocks", second["id"]: "blocks"}
     first["status"] = "closed"
-    first["description"] = "A human updated the issue description"
     beads.writes.clear()
 
-    assert register_speckit_tasks.main([str(path)]) == 0
-    assert "0 created, 3 reused, 0 blockers added" in capsys.readouterr().out
+    assert publish(path.parent, monkeypatch, tasks) == 0
     assert beads.writes == []
     assert first["status"] == "closed"
-    assert first["description"] == "A human updated the issue description"
-    assert path.read_bytes() == TASKS
+    assert first["description"] == "Inspect input `%PATH% & echo !`"
+    assert path.read_bytes() == HISTORICAL_TASKS
 
 
 def structured_task(
@@ -248,75 +242,71 @@ def test_invalid_structured_task_cannot_publish(
     assert beads.writes == []
 
 
-@pytest.mark.parametrize(
-    ("document", "error"),
-    [
-        (b"- [ ] T001 Old task\n", "expected a final"),
-        (TASKS + b"- [ ] T001 Duplicate <!-- depends: none -->\n", "Duplicate task ID"),
-        (TASKS.replace(b"T001,T002", b"T001,T001"), "duplicate dependency ID"),
-        (TASKS.replace(b"T001,T002", b"T099"), "unknown dependency T099"),
-        (TASKS.replace(b"depends: none", b"depends: T003"), "Task dependency cycle"),
-        (TASKS.replace(b"T001,T002", b"T003"), "Task dependency cycle"),
-    ],
-)
-def test_invalid_graph_is_rejected_before_beads_lookup(
-    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str], document: bytes, error: str,
-) -> None:
-    path, _ = tasks_and_beads
-    path.write_bytes(document)
-
-    def unexpected_lookup() -> str:
-        pytest.fail("Importer accessed Beads before validating the complete graph")
-
-    monkeypatch.setattr(register_speckit_tasks, "beads_command", unexpected_lookup)
-    assert register_speckit_tasks.main([str(path)]) == 2
-    assert error in capsys.readouterr().err
-
-
 def test_partial_create_can_be_retried_and_missing_blocker_is_added(
-    tasks_and_beads: tuple[Path, FixtureBeads], capsys: pytest.CaptureFixture[str],
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     path, beads = tasks_and_beads
+    tasks = [structured_task("T001", []), structured_task("T002", ["T001"])]
     beads.fail_ref = "spec/901/T002"
-    assert register_speckit_tasks.main([str(path)]) == 2
+    assert publish(path.parent, monkeypatch, tasks) == 2
     assert "fixture interrupted" in capsys.readouterr().err
     first = beads.issue("T001")
     first["status"] = "in_progress"
     beads.fail_ref = None
     beads.concurrent_ref = "spec/901/T002"
-    assert register_speckit_tasks.main([str(path)]) == 0
+    assert publish(path.parent, monkeypatch, tasks) == 0
     second = beads.issue("T002")
     assert beads.edges[second["id"]] == {first["id"]: "blocks"}
     assert first["status"] == "in_progress"
 
     beads.edges[second["id"]].clear()
     beads.writes.clear()
-    assert register_speckit_tasks.main([str(path)]) == 0
+    assert publish(path.parent, monkeypatch, tasks) == 0
     assert beads.writes == [f"{second['id']} -> {first['id']}"]
 
 
 @pytest.mark.parametrize("conflict", ["identity", "duplicate", "edge"])
 def test_conflicts_are_reported_before_creating_missing_issues(
-    tasks_and_beads: tuple[Path, FixtureBeads], capsys: pytest.CaptureFixture[str], conflict: str,
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], conflict: str,
 ) -> None:
     path, beads = tasks_and_beads
-    assert register_speckit_tasks.main([str(path)]) == 0
+    tasks = [structured_task("T001", []), structured_task("T002", ["T001"]),
+             structured_task("T003", ["T002"])]
+    assert publish(path.parent, monkeypatch, tasks) == 0
     beads.writes.clear()
     del beads.issues["spec/901/T003"]
     first = beads.issue("T001")
     second = beads.issue("T002")
 
     if conflict == "identity":
-        path.write_bytes(TASKS.replace(b"Inspect input", b"Replace input"))
+        tasks[0]["description"] = "Replace input"
         expected = "Task identity conflict for spec/901/T001"
     elif conflict == "duplicate":
-        beads.issues["spec/901/T002"].append({"id": "fixture-duplicated"})
-        expected = "Multiple Beads issues found for spec/901/T002"
+        beads.issues["spec/901/T002"].append({**second, "id": "fixture-duplicated"})
+        expected = "Duplicate or invalid Beads issue for spec/901/T002"
     else:
         beads.edges[second["id"]][first["id"]] = "tracks"
         expected = "expected blocks"
 
-    assert register_speckit_tasks.main([str(path)]) == 2
+    assert publish(path.parent, monkeypatch, tasks) == 2
     assert expected in capsys.readouterr().err
     assert beads.writes == []
+
+
+def test_markdown_import_is_rejected_before_beads_lookup(
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, beads = tasks_and_beads
+
+    def unexpected_lookup() -> str:
+        pytest.fail("Removed Markdown import must not access Beads")
+
+    monkeypatch.setattr(register_speckit_tasks, "beads_command", unexpected_lookup)
+    with pytest.raises(SystemExit) as error:
+        register_speckit_tasks.main([str(path)])
+    assert error.value.code == 2
+    assert register_speckit_tasks.main([str(path), "--check"]) == 2
+    assert beads.writes == []
+    assert path.read_bytes() == HISTORICAL_TASKS

@@ -23,8 +23,6 @@ This contract separates a Boolean Safety Mechanism (SM) predicate from the
 fault that interprets its evidence and owns handling policy. It is derived from
 [LINK: SYS-SEC-8-1, SYS section 8.1]
 and [LINK: SSRD-SEC-4-4, SWR-FLT-008..012 and 024..025].
-The [fault-handling plan](../FAULT_HANDLING_PLAN.md) records allocations and
-separate delivery tasks.
 <<<
 
 [[SECTION]]

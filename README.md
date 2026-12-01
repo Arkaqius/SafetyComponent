@@ -74,8 +74,8 @@ Feature architecture documents include
 [`Heating System Monitoring`](docs/features/Heating%20System%20Monitoring%20-%20Architecture.sdoc),
 and [`Internal Environmental Hazard Monitoring`](docs/features/Internal%20Environmental%20Hazard%20Monitoring%20-%20Architecture.sdoc).
 
-The [timing and alarm-retention validation guide](docs/features/004-safety-timing-alarm-retention/quickstart.md)
-describes weather timing, reviewed indoor clear evidence, durable retained danger
+The [indoor alarm-retention architecture](<docs/features/Internal Environmental Hazard Monitoring - Architecture.sdoc>)
+describes reviewed indoor clear evidence, durable retained danger
 and the conservative restart/commissioning boundary. A full process restart
 without independent launch-continuity evidence retains unverified history and
 gas-related output restrictions; an old clean checkpoint alone cannot prove
@@ -89,8 +89,6 @@ one-time report token; reporting work does not directly clear a fault. Its
 requirements are in
 [SYS §8.10](<docs/sys/SafetyConcept - SYS.sdoc>)
 and [SSRD §4.5](<docs/sys/SafetyComponent - SSRD.sdoc>).
-The [fault-handling delivery record](docs/FAULT_HANDLING_PLAN.md#recovery-completion-evidence-and-allocation-gaps)
-separately tracks verified recovery deliveries and absent monitoring owners.
 
 ## Backend quick start
 
@@ -211,18 +209,11 @@ the browsable documents and cross-document traces.
 - [Configuration Model architecture](<docs/features/Configuration Model - Architecture.sdoc>)
 - [Mobile Notification Delivery architecture](<docs/features/Mobile Notification Delivery - Architecture.sdoc>)
 - [External Hazard Monitoring architecture](<docs/features/External Hazard Monitoring - Architecture.sdoc>)
-- [External provider plugin specification](docs/features/001-external-provider-plugins/spec.md)
-- [Explicit provider selection and monitoring-state design](docs/features/002-provider-selection-states/plan.md)
 - [ADR-0001: External provider plugins](docs/adr/0001-external-provider-plugins.md)
 - [ADR-0002: Explicit provider selection](docs/adr/0002-explicit-provider-selection.md)
 - [Entity Health Monitoring architecture](<docs/features/Entity Health Monitoring - Architecture.sdoc>)
 - [Heating System Monitoring architecture](<docs/features/Heating System Monitoring - Architecture.sdoc>)
-- [Heating monitor delivery and verification](docs/HEATING_MONITOR_DELIVERY.md)
-- [Read-only heating monitoring implementation design](docs/features/003-heating-monitoring/plan.md)
-- Feature 003 implementation tasks in Beads (`sc-sk36a813edd5f8d8b9281a`)
 - [Internal Environmental Hazard Monitoring architecture](<docs/features/Internal Environmental Hazard Monitoring - Architecture.sdoc>)
-- [Weather response timing and indoor alarm retention design](docs/features/004-safety-timing-alarm-retention/plan.md)
-- Feature 004 implementation tasks in Beads (`sc-skdc6a7c92d6a087f63e92`)
 - [Safety monitoring responsibility boundaries](<docs/features/Safety Monitoring Responsibility Boundaries.md>)
 - [Fault state and priority policy](<docs/features/Fault State Policy - Architecture.sdoc>)
 - [Fault routing and aggregation](<docs/features/Fault Routing and Aggregation - Architecture.sdoc>)

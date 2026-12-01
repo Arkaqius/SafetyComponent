@@ -200,7 +200,7 @@ danger or the independent gas latch. Disabled persistence supplies no restart
 durability proof; missing history remains explicit and switching is inhibited.
 A clean checkpoint alone cannot prove launch continuity: a full process restart
 without an independent surviving witness restores unverified history and gas
-restriction. See the [validation and admission guide](../features/004-safety-timing-alarm-retention/quickstart.md).
+restriction. See the [alarm-retention architecture](<../features/Internal Environmental Hazard Monitoring - Architecture.sdoc>).
 The same system-owned binary profile can describe a water-leak sensor when its
 Home Assistant wet/dry states match the profile. `WaterLeakDetected` is an L2
 C-LEAK fault; merely binding the sensor never enables valve actuation.
@@ -316,7 +316,7 @@ compliance. R12/R13 remain L4 maintenance information and do not restrict hazard
 checks. Input maps cannot write device setpoints. State-version migration
 preserves unchanged R01 incidents; new defaults do not authorize clearing old
 active evidence. See the exact policy fields, bounds and
-[generic input contract and example](../HEATING_MONITOR_DELIVERY.md#generic-input-contract)
+[generic input contract](<../features/Heating System Monitoring - Architecture.sdoc>)
 and [R07..R12 policy fields](<../features/Heating Additional Rule Policies.md>)
 and [installation template](../../backend/config/user_config.example.yml).
 
@@ -371,7 +371,7 @@ supports DE wind preview with `region_code` and a deterministic `scenario`, uses
 
 Detailed selection and parameter rules are defined in
 [Configuration Model](<../features/Configuration Model - Architecture.sdoc>)
-and the [source-selection contract](../features/002-provider-selection-states/contracts/source-selection.md).
+and the [provider-selection decision](../adr/0002-explicit-provider-selection.md).
 
 ### 5.3 Notification and recovery
 

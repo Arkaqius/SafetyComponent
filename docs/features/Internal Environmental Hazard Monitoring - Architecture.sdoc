@@ -395,7 +395,7 @@ The independent gas latch shall precede output recovery. New authoritative clear
 shall start a complete monotonic interval; cached age shall not shorten it.
 Reconnect and source-order uncertainty shall invalidate qualification. Durable
 clear acknowledgement shall precede HEAL; storage failure shall preserve current
-danger and restrictions. The detailed [recovery and retention contract](004-safety-timing-alarm-retention/contracts/indoor-recovery-retention.md)
+danger and restrictions. The detailed [LINK: ARCH-INTERNAL-ENVIRONMENTAL-HAZARD-MONITORING-DOC, recovery and retention contract]
 shall govern source admission, orphan identity, bounded state and operator projection.
 A prior clean checkpoint shall require independent preceding-owner continuity
 evidence. A full process restart without a surviving witness shall retain unknown
