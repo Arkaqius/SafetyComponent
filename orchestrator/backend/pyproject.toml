@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workflow-platform"
+version = "0.1.0"
+description = "Independent local workflow orchestration application."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.16,<2",
+    "boto3>=1.40,<2",
+    "fastapi>=0.115,<1",
+    "fastmcp==2.14.5",
+    # Prefect 3.6.17 workers import this backport on Python 3.12 as well.
+    "importlib-metadata>=6,<9",
+    "prefect==3.6.17",
+    "psycopg[binary,pool]>=3.2,<4",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.8,<3",
+    "sqlalchemy[asyncio]>=2.0,<3",
+    "uvicorn>=0.35,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "boto3-stubs[s3]>=1.40,<2",
+    "httpx>=0.28,<1",
+    "mypy>=1.15,<2",
+    "pip>=25,<27",
+    "pytest>=8.3,<10",
+    "pytest-asyncio>=1,<2",
+    "pytest-cov>=6,<8",
+    "ruff>=0.11,<1",
+    "setuptools==80.9.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["src"]
+# Scan the complete backend tree, including future migrations and tests.
+include = ["*.py", "*.pyi", "pyproject.toml"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["."]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+strict = true
+explicit_package_bases = true
+show_error_codes = true
+warn_unreachable = true
+exclude = ['(^|[/\\])(\.venv|build|dist|\.mypy_cache)([/\\]|$)']
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers --import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: checks requiring configured local infrastructure",
+    "qualification: candidate-specific infrastructure and recovery checks",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["workflow_platform"]
+
+[tool.coverage.report]
+show_missing = true
