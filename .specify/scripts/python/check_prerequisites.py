@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 try:
@@ -32,91 +32,27 @@ def _json_line(payload: object) -> str:
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":")) + "\n"
 
 
-HELP_TEXT = """Usage: check_prerequisites.py [OPTIONS]
-
-Consolidated prerequisite checking for Spec-Driven Development workflow.
-
-OPTIONS:
-  --json              Output in JSON format
-  --require-spec      Require spec.md to exist (for analysis phase)
-  --require-tasks     Require tasks.md to exist (for implementation phase)
-  --include-tasks     Include tasks.md in AVAILABLE_DOCS list
-  --paths-only        Only output path variables (no prerequisite validation)
-  --template NAME     Include composed template content in JSON output
-  --help, -h          Show this help message
-
-EXAMPLES:
-  # Check task prerequisites (plan.md required)
-  ./check_prerequisites.py --json
-
-  # Check implementation prerequisites (plan.md + tasks.md required)
-  ./check_prerequisites.py --json --require-tasks --include-tasks
-
-  # Get feature paths only (no validation)
-  ./check_prerequisites.py --paths-only
-
-"""
-
-
-@dataclass(frozen=True)
-class Args:
-    json_mode: bool = False
-    require_spec: bool = False
-    require_tasks: bool = False
-    include_tasks: bool = False
-    paths_only: bool = False
-    template_name: str | None = None
-
-
-def _parse_args(argv: list[str]) -> Args:
-    json_mode = False
-    require_spec = False
-    require_tasks = False
-    include_tasks = False
-    paths_only = False
-    template_name = None
-
-    index = 0
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--json":
-            json_mode = True
-        elif arg == "--require-spec":
-            require_spec = True
-        elif arg == "--require-tasks":
-            require_tasks = True
-        elif arg == "--include-tasks":
-            include_tasks = True
-        elif arg == "--paths-only":
-            paths_only = True
-        elif arg == "--template":
-            index += 1
-            if index >= len(argv):
-                print(
-                    "ERROR: --template requires a template name",
-                    file=sys.stderr,
-                )
-                raise SystemExit(1)
-            template_name = argv[index]
-        elif arg in {"--help", "-h"}:
-            sys.stdout.write(HELP_TEXT)
-            raise SystemExit(0)
-        else:
-            print(
-                f"ERROR: Unknown option '{arg}'. Use --help for usage information.",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        index += 1
-
-    return Args(
-        json_mode=json_mode,
-        require_spec=require_spec,
-        require_tasks=require_tasks,
-        include_tasks=include_tasks,
-        paths_only=paths_only,
-        template_name=template_name,
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Check feature document prerequisites for the Spec Kit workflow.",
+        epilog=(
+            "Use --json to check document prerequisites (plan.md required), or "
+            "--paths-only to resolve paths without validation. Check the Beads "
+            "task graph separately with tools/register_speckit_tasks.py "
+            "<FEATURE_DIR> --check."
+        ),
+        allow_abbrev=False,
     )
+    parser.add_argument("--json", dest="json_mode", action="store_true", help="Output in JSON format")
+    parser.add_argument("--require-spec", action="store_true", help="Require spec.md to exist")
+    parser.add_argument(
+        "--paths-only", action="store_true", help="Only output paths without prerequisite validation",
+    )
+    parser.add_argument(
+        "--template", dest="template_name", metavar="NAME",
+        help="Include composed template content in JSON output",
+    )
+    return parser.parse_args(argv)
 
 
 def _dir_has_entries(path: Path) -> bool:
@@ -126,7 +62,7 @@ def _dir_has_entries(path: Path) -> bool:
         return False
 
 
-def _available_docs(paths: FeaturePaths, include_tasks: bool) -> list[str]:
+def _available_docs(paths: FeaturePaths) -> list[str]:
     docs: list[str] = []
     if paths.research.is_file():
         docs.append("research.md")
@@ -136,8 +72,6 @@ def _available_docs(paths: FeaturePaths, include_tasks: bool) -> list[str]:
         docs.append("contracts/")
     if paths.quickstart.is_file():
         docs.append("quickstart.md")
-    if include_tasks and paths.tasks.is_file():
-        docs.append("tasks.md")
     return docs
 
 
@@ -151,7 +85,6 @@ def _print_paths_only(paths: FeaturePaths, json_mode: bool) -> None:
                     "FEATURE_DIR": str(paths.feature_dir),
                     "FEATURE_SPEC": str(paths.feature_spec),
                     "IMPL_PLAN": str(paths.impl_plan),
-                    "TASKS": str(paths.tasks),
                 }
             )
         )
@@ -162,7 +95,6 @@ def _print_paths_only(paths: FeaturePaths, json_mode: bool) -> None:
     print(f"FEATURE_DIR: {paths.feature_dir}")
     print(f"FEATURE_SPEC: {paths.feature_spec}")
     print(f"IMPL_PLAN: {paths.impl_plan}")
-    print(f"TASKS: {paths.tasks}")
 
 
 def _status_marker(ok: bool) -> str:
@@ -192,15 +124,13 @@ def _check_dir(path: Path, description: str) -> None:
     print(f"  {_status_marker(_dir_has_entries(path))} {description}")
 
 
-def _print_text_results(paths: FeaturePaths, include_tasks: bool) -> None:
+def _print_text_results(paths: FeaturePaths) -> None:
     print(f"FEATURE_DIR:{paths.feature_dir}")
     print("AVAILABLE_DOCS:")
     _check_file(paths.research, "research.md")
     _check_file(paths.data_model, "data-model.md")
     _check_dir(paths.contracts_dir, "contracts/")
     _check_file(paths.quickstart, "quickstart.md")
-    if include_tasks:
-        _check_file(paths.tasks, "tasks.md")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -255,15 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    if args.require_tasks and not paths.tasks.is_file():
-        print(f"ERROR: tasks.md not found in {paths.feature_dir}", file=sys.stderr)
-        print(
-            f"Run {format_speckit_command('tasks', paths.repo_root)} first to create the task list.",
-            file=sys.stderr,
-        )
-        return 1
-
-    docs = _available_docs(paths, args.include_tasks)
+    docs = _available_docs(paths)
     template_content = None
     if args.template_name:
         try:
@@ -292,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
             _json_line(payload)
         )
     else:
-        _print_text_results(paths, args.include_tasks)
+        _print_text_results(paths)
     return 0
 
 

@@ -2,7 +2,7 @@
 
 **Branch**: `[###-feature-name]` | **Date**: [DATE] | **Spec**: [link]
 
-**Input**: Feature specification from `/specs/[###-feature-name]/spec.md`
+**Input**: Approved feature brief and StrictDoc requirements from `docs/features/[feature]/`.
 
 **Note**: This template is filled in by the `$speckit-plan` command; its definition describes the execution workflow.
 
@@ -47,14 +47,21 @@
 ### Documentation (this feature)
 
 ```text
-specs/[###-feature]/
+docs/features/[feature]/
+├── spec.md              # Feature brief and requirement references
+├── requirements.sdoc    # Approved stakeholder, system and software requirements
 ├── plan.md              # This file ($speckit-plan command output)
 ├── research.md          # Phase 0 output ($speckit-plan command)
 ├── data-model.md        # Phase 1 output ($speckit-plan command)
 ├── quickstart.md        # Phase 1 output ($speckit-plan command)
-├── contracts/           # Phase 1 output ($speckit-plan command)
-└── tasks.md             # Phase 2 output ($speckit-tasks command - NOT created by $speckit-plan)
+├── architecture.sdoc    # Traceable architecture decisions
+├── verification.json    # Planned cases and requirement coverage
+└── contracts/           # Phase 1 output ($speckit-plan command)
 ```
+
+After plan approval, `$speckit-tasks` registers the implementation graph directly
+in Beads. Keep task ownership, dependencies, progress and evidence there; this
+feature directory does not contain a parallel Markdown task list.
 
 ### Source Code (repository root)
 <!--
