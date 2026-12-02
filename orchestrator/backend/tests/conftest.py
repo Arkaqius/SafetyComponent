@@ -4,9 +4,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from orchestrator.backend.tests.fixtures.clock import ControlledClock, FaultHooks
-from orchestrator.backend.tests.fixtures.services import ServiceStack
-from orchestrator.backend.tests.fixtures.tools import (
+from fixtures.clock import ControlledClock, FaultHooks
+from fixtures.services import ServiceStack
+from fixtures.tools import (
     ToolWorkspace,
     beads_workspace,
     strictdoc_workspace,

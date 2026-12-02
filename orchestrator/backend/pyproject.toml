@@ -53,8 +53,13 @@ convention = "google"
 
 [tool.mypy]
 python_version = "3.12"
-files = ["."]
-mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+# Resolve discovery and namespace-package bases independently of the caller's cwd.
+files = ["$MYPY_CONFIG_FILE_DIR"]
+mypy_path = [
+    "$MYPY_CONFIG_FILE_DIR",
+    "$MYPY_CONFIG_FILE_DIR/src",
+    "$MYPY_CONFIG_FILE_DIR/tests",
+]
 strict = true
 explicit_package_bases = true
 show_error_codes = true
@@ -64,6 +69,8 @@ exclude = ['(^|[/\\])(\.venv|build|dist|\.mypy_cache)([/\\]|$)']
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests"]
+# Fixture helpers live inside this backend, never on the repository-wide path.
+pythonpath = ["tests"]
 addopts = "--strict-config --strict-markers --import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
