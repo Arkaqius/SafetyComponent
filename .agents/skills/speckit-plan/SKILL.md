@@ -147,7 +147,7 @@ Command ends after Phase 1 design. Report branch, IMPL_PLAN path, and generated 
    - Document runnable validation scenarios that prove the feature works end-to-end
    - Include prerequisites, setup commands, test/run commands, and expected outcomes
    - Map applicable StrictDoc UIDs to static analysis, SW unit or integration tests, SYS scenarios, or stakeholder validation. State the target need and executable result used by each applicable gate.
-   - Write the machine-readable `verification.json` plan using the [verification plan contract](../../../CONTRIBUTING.md#planning-verification). Use the case IDs in `quickstart.md` for runnable scenarios and prerequisites.
+   - Write the machine-readable `verification.json` plan using the [verification plan contract](../../../AGENTS.md#planning-verification). Use the case IDs in `quickstart.md` for runnable scenarios and prerequisites. Group related cases into coherent acceptance batches while preserving requirement coverage and individual verdicts.
    - Use `docs/RELEASE_WORKFLOW.md` to plan candidate evidence, authorized target verification and recovery for deployable changes.
    - Use links or references to contracts and data model details instead of duplicating them
    - Do not include full implementation code, model/service/controller bodies, migrations, or complete test suites

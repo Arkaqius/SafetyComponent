@@ -5,7 +5,7 @@ description: Trace SafetyComponent verification cases and executable tests to ap
 
 # Trace verification cases and execution evidence
 
-Read [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md), the assigned work item, the approved requirements and interfaces, and each applicable case in `verification.json`. For independent verification, record the expected observable result and a counterexample before inspecting the implementation. Derive them from the requirement and its operating conditions. For target or operator work, follow the [release workflow](../../../docs/RELEASE_WORKFLOW.md) and use only the authorized candidate, target, actions and time window.
+Read [AGENTS.md](../../../AGENTS.md), the assigned work item, the approved requirements and interfaces, and each applicable case in `verification.json`. For independent verification, record the expected observable result and a counterexample before inspecting the implementation. Derive them from the requirement and its operating conditions. For target or operator work, follow the [release workflow](../../../docs/RELEASE_WORKFLOW.md) and use only the authorized candidate, target, actions and time window.
 
 ## Map the case ID to the requirement UID
 
@@ -47,6 +47,8 @@ def test_classify_sample_at_limit() -> None:
 ```
 
 ## Verify links and record the run
+
+Batch related cases against one candidate and use the [shared local evidence runner](../../../docs/WORKFLOW_EVIDENCE.md) instead of ad hoc evidence scripts. Record each case's expected and observed result; a successful command alone does not prove all case assertions. Keep one manifest reference in Beads. Reused observations cannot replace independent acceptance, required final checks or real-target evidence.
 
 1. Run `python tools/strictdoc_workflow.py architecture "<feature>" --verification-plan` from the repository root. For executable test markers, use the [implementation trace export procedure](../strictdoc-implementation-trace/SKILL.md#verify-source-traceability) with the test files included in `include_source_paths`. Inspect the exported `Test` role, requirement UID, and test scope. Cross-check the case ID and selector against the approved plan and invocation.
 2. Run the selected test, static check, or authorized procedure in the project's test environment. For the example, put `backend/` on `PYTHONPATH` and run `python -m pytest backend/tests/test_sample.py::test_classify_sample_at_limit --junitxml="<scratch>/TC-SAMPLE-001.xml"`. Record the exit status and inspect the case result in the output. For frontend tests, record the applicable runner, test file and case name. For manual checks, record the observed state or measurements and attach redacted logs or captures. Record skipped, blocked, and failed cases explicitly. The StrictDoc link identifies what the test exercises, and the executed result supplies evidence for that revision and environment.

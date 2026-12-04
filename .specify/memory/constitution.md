@@ -1,17 +1,9 @@
 <!--
-Sync Impact Report (temporary review material; remove before committing)
-Version change: unratified scaffold -> 1.0.0 (initial adoption)
-Modified principles: replaced the five unnamed scaffold slots with:
-  I. Documentation Before Implementation
-  II. Typed and Documented Python
-  III. Verification Before Deployment
-  IV. Scoped Instructions and Frontend Standards
-  V. Explicit Safety Contracts
-Added sections: Documentation and Repository Boundaries;
-  Development Workflow and Quality Gates; concrete Governance rules.
-Removed sections: none; illustrative scaffold comments removed.
-Deferred TODOs: none.
-Scope: constitution only; dependent templates and commands are unchanged.
+Amendment 1.0.1, authorized by the maintainer on 2026-12-04:
+AGENTS.md replaces CONTRIBUTING.md as the single operational guide.
+Rationale: eliminate duplicated instructions and repeated context reads.
+Principles and safety gates are unchanged. Contributor links, role instructions
+and Spec Kit guidance migrate together. No product requirement is amended.
 -->
 
 # SafetyComponent Constitution
@@ -68,8 +60,8 @@ user authorization, even after local checks pass.
 
 ### IV. Scoped Instructions and Frontend Standards
 
-Before editing, contributors MUST read the root [agent instructions](../../AGENTS.md),
-the [contribution guide](../../CONTRIBUTING.md), and any applicable nested
+Before editing, contributors MUST read the root [contributor and agent instructions](../../AGENTS.md)
+and any applicable nested
 `AGENTS.md`. A nested instruction file MUST add directory-specific guidance without
 weakening repository safety boundaries. Contributors MUST inspect the relevant
 source, configuration, and tests and preserve unrelated work.
@@ -134,7 +126,7 @@ from silently altering safety policy.
    configuration impacts, stable identifiers, and verification evidence needed.
 3. Implement the documented scope and add or update the required automated tests.
    Preserve unrelated user changes and use repository conventions.
-4. Run the applicable [local checks](../../CONTRIBUTING.md#local-checks).
+4. Run the applicable [local checks](../../AGENTS.md#validation-commands).
    Backend work MUST pass Ruff, scoped mypy, pytest, and coverage checks from the
    repository root. Frontend work MUST pass the checks in Principle IV from
    `frontend/`. Cross-layer contract changes MUST pass both suites.
@@ -150,7 +142,7 @@ from silently altering safety policy.
 ## Governance
 
 This constitution defines project-wide development principles. The root
-`AGENTS.md` and `CONTRIBUTING.md` supply operational guidance, and applicable
+`AGENTS.md` supplies the single operational guide, and applicable
 nested instructions refine it for their directories. Contributors MUST apply
 these documents together. Conflicts MUST be surfaced and resolved explicitly;
 they MUST NOT be used to weaken safety boundaries or bypass user authorization.
@@ -171,4 +163,4 @@ redefinitions, MINOR for new principles or materially expanded guidance, and PAT
 for clarifications without a semantic change. Preserve the original ratification
 date and use ISO dates for all governance metadata.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-12
+**Version**: 1.0.1 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-12-04

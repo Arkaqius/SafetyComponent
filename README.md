@@ -198,7 +198,7 @@ the [frontend README](frontend/README.md).
 ## Documentation
 
 The safety baseline is maintained in StrictDoc. See the
-[export instructions](CONTRIBUTING.md#exporting-the-safety-documentation) for
+[export instructions](AGENTS.md#exporting-the-safety-documentation) for
 the browsable documents and cross-document traces.
 
 - [Hazard analysis and risk assessment](<docs/sys/SafetyConcept - HARA.sdoc>)
@@ -220,7 +220,7 @@ the browsable documents and cross-document traces.
 - [Fault degradation and coverage](<docs/features/Fault Degradation and Coverage - Architecture.sdoc>)
 - [Self-diagnostics and independent supervision](<docs/features/Self Diagnostics - Architecture.sdoc>)
 - [Backend coding standards](backend/README.md)
-- [Contribution workflow](CONTRIBUTING.md)
+- [Contributor and agent workflow](AGENTS.md)
 - [Agent instructions](AGENTS.md)
 
 System, backend, requirements, and architecture documents use English as the
@@ -249,7 +249,7 @@ npm run build
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Changes to
+See [AGENTS.md](AGENTS.md) before opening a pull request. Changes to
 safety behavior, stable identifiers, configuration contracts, notification
 semantics, or recovery actions require synchronized requirements and automated
 regression tests.

@@ -17,7 +17,7 @@ then to allocated software requirements. Use the existing UIDs when adopting
 legacy requirements. The StrictDoc requirement kinds are `FUNCTIONAL`,
 `QUALITY` and `CONSTRAINT`. Record architecture decisions separately and
 link their governing requirements. Specify measurable limits and the conditions
-under which they apply. Use the [StrictDoc authoring procedure](../CONTRIBUTING.md#validating-requirements-and-architecture).
+under which they apply. Use the [StrictDoc authoring procedure](../AGENTS.md#validating-requirements-and-architecture).
 
 Use static analysis for rules it can prove, unit tests for isolated software
 behaviour, and software integration tests at component boundaries. Use system
@@ -55,8 +55,8 @@ requirement UID, expected and observed result and target alias. Mark failures
 and unavailable evidence as failed or blocked. Human approval records the
 decision and the candidate, target and actions it covers.
 
-Record release work and outstanding blockers in Beads, with Agent Mail
-handoffs keyed by the Beads ID. Keep credentials and private configuration
+Record release work, handoffs and outstanding blockers in Beads comments
+with evidence references. Keep credentials and private configuration
 out of evidence. Follow the [installation, verification and recovery runbook](../safety_component/DOCS.md#verification)
 and the [repository authorization rules](../AGENTS.md#ask-first).
 For direct AppDaemon directory replacement, preserve the stopped replacement

@@ -45,6 +45,8 @@ metadata:
 
 ## Implementation
 
+Use the single lean workflow in [AGENTS.md](../../../AGENTS.md#lean-workflow). The primary agent may implement directly; delegate only useful specialist work and independent product acceptance. Keep state and concise handoffs in Beads, without Agent Mail. Work on coherent outcomes and batch related acceptance cases against one candidate, preserving per-task prerequisites and per-case verdicts. Use one tester's pre-implementation baseline and later acceptance of another author's product code; an extra review of test authorship is not a default gate. Use the [shared evidence runner](../../../docs/WORKFLOW_EVIDENCE.md) for local automated checks. Required completion and release checks always run afresh. A workflow change never resumes user-paused product work.
+
 If the workflow passes `SPECIFY_FEATURE_DIRECTORY=<path>`, set that environment variable for the resolver command and verify its returned path matches the explicit input.
 
 1. Resolve the active feature with `python .specify/scripts/python/check_prerequisites.py --json`. Use its absolute `FEATURE_DIR`. Run `python tools/strictdoc_workflow.py architecture "<FEATURE_DIR>" --verification-plan` and `python tools/register_speckit_tasks.py "<FEATURE_DIR>" --check`. Stop on failure.

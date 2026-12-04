@@ -5,7 +5,7 @@ description: Link SafetyComponent backend or frontend implementation to approved
 
 # Link implementation to StrictDoc software requirements
 
-Read [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md), the assigned work item, and the approved feature requirements and plan. Confirm each input UID resolves to a `LAYER: SW` node. Follow its SYS allocation and any referenced ADR to identify the runtime behavior and its owning symbol. Send missing, ambiguous, or conflicting allocations to the requirement owner with the UID and revision. Route any change to approved artifacts through their review gate.
+Read [AGENTS.md](../../../AGENTS.md), the assigned work item, and the approved feature requirements and plan. Confirm each input UID resolves to a `LAYER: SW` node. Follow its SYS allocation and any referenced ADR to identify the runtime behavior and its owning symbol. Send missing, ambiguous, or conflicting allocations to the requirement owner with the UID and revision. Route any change to approved artifacts through their review gate.
 
 ## Mark the code that implements the obligation
 
