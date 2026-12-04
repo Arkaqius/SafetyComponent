@@ -57,7 +57,7 @@ def payload() -> dict[str, Any]:
     }
 
 
-def test_canonical_utf8_json_and_sha256(
+def test_F005_UNIT_BOUNDARIES_canonical_utf8_json_and_sha256(
     bindings: ModuleType, payload: dict[str, Any]
 ) -> None:
     """F005-UNIT-BOUNDARIES: independently calculate exact canonical bytes/hash.
@@ -82,7 +82,7 @@ def test_canonical_utf8_json_and_sha256(
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-def test_nonfinite_numbers_are_never_canonical_evidence(
+def test_F005_UNIT_BOUNDARIES_nonfinite_numbers_are_not_evidence(
     bindings: ModuleType, payload: dict[str, Any], value: float
 ) -> None:
     """F005-UNIT-BOUNDARIES: non-JSON numeric values cannot acquire a binding.
@@ -96,7 +96,7 @@ def test_nonfinite_numbers_are_never_canonical_evidence(
         bindings.InputBinding.from_mapping(payload)
 
 
-def test_declared_set_arrays_and_ordered_arrays_are_distinct(
+def test_F005_UNIT_BOUNDARIES_distinguish_sets_and_ordered_arrays(
     bindings: ModuleType,
 ) -> None:
     """F005-UNIT-BOUNDARIES: only schema-declared tags have sorted-set semantics.
@@ -119,7 +119,7 @@ def test_declared_set_arrays_and_ordered_arrays_are_distinct(
     )
 
 
-def test_snapshot_cannot_be_changed_by_alias_or_attribute_assignment(
+def test_F005_UNIT_BOUNDARIES_snapshot_resists_alias_and_assignment(
     bindings: ModuleType, payload: dict[str, Any]
 ) -> None:
     """F005-UNIT-BOUNDARIES: nested inputs and returned mappings are detached.
@@ -171,7 +171,7 @@ MUTATIONS: list[tuple[tuple[str | int, ...], Any]] = [
 ]
 
 
-def test_artifact_identities_are_a_sorted_set_but_gates_remain_ordered(
+def test_F005_UNIT_BOUNDARIES_artifact_set_and_ordered_gates(
     bindings: ModuleType, payload: dict[str, Any]
 ) -> None:
     """F005-UNIT-BOUNDARIES: ADR-006 sorts artifact refs, not gate definitions.
@@ -202,7 +202,7 @@ def test_artifact_identities_are_a_sorted_set_but_gates_remain_ordered(
 @pytest.mark.parametrize("path,value", MUTATIONS, ids=[
     ".".join(map(str, path)) for path, _ in MUTATIONS
 ])
-def test_each_binding_change_invalidates_old_gate_and_approval(
+def test_F005_UNIT_BOUNDARIES_binding_changes_invalidate_authority(
     bindings: ModuleType, payload: dict[str, Any],
     path: tuple[str | int, ...], value: Any,
 ) -> None:
@@ -256,7 +256,7 @@ def test_each_binding_change_invalidates_old_gate_and_approval(
 
 
 @pytest.mark.parametrize("category", ["template", "gate_definitions"])
-def test_same_run_code_version_mutation_is_refused(
+def test_F005_UNIT_BOUNDARIES_pinned_code_mutation_is_refused(
     bindings: ModuleType, payload: dict[str, Any], category: str
 ) -> None:
     """F005-UNIT-BOUNDARIES: new-run version changes are not in-place revisions.
@@ -279,7 +279,7 @@ def test_same_run_code_version_mutation_is_refused(
     "scope", "parameters", "input_artifact_refs", "tool_snapshot",
     "correction_instructions",
 ])
-def test_supported_revision_retains_old_snapshot(
+def test_F005_UNIT_BOUNDARIES_revision_retains_old_snapshot(
     bindings: ModuleType, payload: dict[str, Any], category: str
 ) -> None:
     """F005-UNIT-BOUNDARIES: correction inputs produce detached fresh bindings.
@@ -301,7 +301,7 @@ def test_supported_revision_retains_old_snapshot(
     assert original.to_mapping() == payload
 
 
-def test_gate_output_is_only_in_later_review_manifest(
+def test_F005_UNIT_BOUNDARIES_gate_output_only_enters_review_manifest(
     bindings: ModuleType, payload: dict[str, Any]
 ) -> None:
     """F005-UNIT-BOUNDARIES: output diagnostics never rewrite/hash their own input.

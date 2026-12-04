@@ -21,7 +21,7 @@ def policy() -> ModuleType:
 @pytest.mark.parametrize(
     "elapsed,expected", [(9.999, False), (10.0, True), (10.001, True)]
 )
-def test_timeout_is_measured_from_attempt_start(
+def test_F005_UNIT_BOUNDARIES_timeout_is_measured_from_attempt_start(
     policy: ModuleType, controlled_clock: ControlledClock,
     elapsed: float, expected: bool,
 ) -> None:
@@ -43,7 +43,7 @@ def test_timeout_is_measured_from_attempt_start(
     (1, 2, 5.001, True), (2, 2, 5.0, False), (3, 2, 50.0, False),
     (1, 3, 5.0, True), (2, 3, 5.0, True), (3, 3, 50.0, False),
 ])
-def test_retry_delay_and_total_include_initial_attempt(
+def test_F005_UNIT_BOUNDARIES_retry_delay_and_total_include_initial_attempt(
     policy: ModuleType, controlled_clock: ControlledClock,
     attempts: int, total: int, elapsed: float, expected: bool,
 ) -> None:
@@ -67,7 +67,7 @@ def test_retry_delay_and_total_include_initial_attempt(
     ("started_at_monotonic", float("nan")),
     ("now_monotonic", float("inf")),
 ])
-def test_timeout_refuses_nonfinite_or_nonpositive_limit(
+def test_F005_UNIT_BOUNDARIES_timeout_refuses_invalid_limit(
     policy: ModuleType, name: str, value: float,
 ) -> None:
     """F005-UNIT-BOUNDARIES: invalid limits cannot silently disable supervision.
@@ -87,7 +87,7 @@ def test_timeout_refuses_nonfinite_or_nonpositive_limit(
     ("retry_delay_seconds", -1), ("retry_delay_seconds", float("nan")),
     ("retry_delay_seconds", float("inf")),
 ])
-def test_retry_refuses_unbounded_or_malformed_policy(
+def test_F005_UNIT_BOUNDARIES_retry_refuses_invalid_policy(
     policy: ModuleType, name: str, value: float,
 ) -> None:
     """F005-UNIT-BOUNDARIES: attempts are finite integers and delay is finite.
@@ -109,7 +109,7 @@ def test_retry_refuses_unbounded_or_malformed_policy(
 @pytest.mark.parametrize("gate_current", [True, False])
 @pytest.mark.parametrize("decision_current", [True, False])
 @pytest.mark.parametrize("final_review_required", [False, True])
-def test_complete_gate_decision_binding_truth_table(
+def test_F005_UNIT_BOUNDARIES_complete_gate_decision_binding_truth_table(
     policy: ModuleType, verdict: str, outcome: str | None,
     gate_current: bool, decision_current: bool, final_review_required: bool,
 ) -> None:
@@ -144,7 +144,7 @@ def test_complete_gate_decision_binding_truth_table(
 
 @pytest.mark.parametrize("failure_index", [0, 1, 2])
 @pytest.mark.parametrize("outcome", [None, "APPROVE", "REJECT", "REQUEST_CORRECTIONS"])
-def test_one_fail_blocks_every_mixed_gate_order(
+def test_F005_UNIT_BOUNDARIES_fail_blocks_every_mixed_gate_order(
     policy: ModuleType, failure_index: int, outcome: str | None,
 ) -> None:
     """F005-UNIT-BOUNDARIES: approval cannot override any required FAIL.
@@ -173,7 +173,7 @@ def test_one_fail_blocks_every_mixed_gate_order(
     "missing", "malformed", "unknown_verdict", "exception", "timeout",
     "blank_reason", "missing_binding", "unregistered_key",
 ])
-def test_missing_or_unusable_gate_is_blocking_failure(
+def test_F005_UNIT_BOUNDARIES_missing_or_unusable_gate_blocks_release(
     policy: ModuleType, problem: str,
 ) -> None:
     """F005-UNIT-BOUNDARIES: absent/invalid/execution-error results never advance.
@@ -206,7 +206,7 @@ def test_missing_or_unusable_gate_is_blocking_failure(
     ) is False
 
 
-def test_all_required_gate_bindings_must_be_accounted_for(policy: ModuleType) -> None:
+def test_F005_UNIT_BOUNDARIES_complete_required_bindings(policy: ModuleType) -> None:
     """F005-UNIT-BOUNDARIES: a passing subset is not the complete required set.
 
     @relation(F005-SW-008, scope=function, role=Test)
