@@ -5,7 +5,7 @@ description: Author or review SafetyComponent requirements, architectural decisi
 
 # Author requirements and documents with StrictDoc
 
-Read [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md). Apply the repository's brownfield documentation workflow. Identify the active feature, its review stage, the controlling HARA/SYS/SSRD documents, and the approved input revision. Use English for the source artifacts. Check claims about current behavior against code, tests, and the applicable system, example, and local installation configuration.
+Read [AGENTS.md](../../../AGENTS.md). Apply the repository's brownfield documentation workflow. Identify the active feature, its review stage, the controlling HARA/SYS/SSRD documents, and the approved input revision. Use English for the source artifacts. Check claims about current behavior against code, tests, and the applicable system, example, and local installation configuration.
 
 ## Author the feature baseline
 

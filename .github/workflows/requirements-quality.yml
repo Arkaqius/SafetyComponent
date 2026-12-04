@@ -30,6 +30,7 @@ jobs:
         run: |
           python -c 'import strictdoc'
           python -m pytest -q tools/test_strictdoc_workflow.py tools/test_speckit_guard.py
+          python -m pytest -q tools/test_workflow_evidence.py
 
       - name: Validate the safety documentation and cross-document traces
         run: python tools/export_safety_docs.py

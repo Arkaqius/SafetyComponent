@@ -29,6 +29,13 @@ prerequisites. Parallel work must have disjoint write ownership, including
 directory/file overlaps. State which interfaces and evidence each consumer
 requires; shared files and unfinished contracts impose dependencies.
 
+Size tasks by observable outcomes, not files or commands. One baseline task
+and one independent acceptance task can cover a coherent contract or journey
+across several implementation tasks. Preserve individual case verdicts. Do not
+add a separate test-authorship review by default. Split when ownership,
+dependencies, authorization or a useful checkpoint requires it. Follow the
+[lean workflow](../../AGENTS.md#work-size-and-independent-acceptance).
+
 ## JSON shape
 
 Replace these examples with feature-specific tasks, paths, requirement UIDs,

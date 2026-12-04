@@ -27,5 +27,5 @@ human authorization.
    to another candidate. Use the approved recovery procedure if a deployment
    fails.
 4. Record the observed build, configuration, requirement UIDs, results and
-   recovery status on the Beads issue. Use its Agent Mail thread to hand off
-   the next action to the responsible role.
+   recovery status on the Beads issue. Hand off the next action in a concise
+   Beads comment with the evidence reference and responsible role.

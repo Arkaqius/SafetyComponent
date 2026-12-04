@@ -25,7 +25,7 @@ stakeholder validation with the actual human operator. An automated fixture or
 Hania's simulated operator exercise alone does not establish stakeholder acceptance.
 
 The matrix uses `stakeholder`, `system`, `static`, `unit` and `integration` as
-specified by the [verification contract](../../../CONTRIBUTING.md#planning-verification).
+specified by the [verification contract](../../../AGENTS.md#planning-verification).
 Software qualification is an evidence gate, not another matrix method. Six STK,
 26 SYS and 26 SW UIDs are covered; additional static and unit cases supplement
 the individual integration cases. Case IDs are stable and match the matrix.

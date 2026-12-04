@@ -14,9 +14,8 @@ SafetyComponent is a Home Assistant safety-monitoring system composed of:
 - safety analysis and requirements under `docs/sys/`;
 - feature architecture documents under `docs/features/`.
 
-Contributor setup, issue/PR flow, and review expectations are defined in
-`CONTRIBUTING.md`. Read it together with this file before changing the
-repository.
+This file is the single contributor and agent workflow guide. Read it before
+editing; follow linked procedures only when the task needs them.
 
 Treat backend code, validated configuration, and automated tests as evidence of
 implemented behavior. Treat HARA, SYS, SSRD, and feature architecture documents
@@ -26,7 +25,7 @@ in StrictDoc as the normative description of required behavior. Edit their
 ## Required documentation workflow
 
 Always use the `technical-documentation` skill when creating, restructuring, or
-reviewing repository documentation, including `AGENTS.md`, `CONTRIBUTING.md`,
+reviewing repository documentation, including `AGENTS.md`,
 README files, HARA, SYS, SSRD, and feature architecture documents.
 
 For documentation work:
@@ -60,59 +59,154 @@ BMAD is not part of this repository. Do not recreate BMAD directories, packages,
 generated documents, workflows, or agent definitions unless the user explicitly
 requests a new BMAD installation.
 
-## Codex subagents
+## Lean workflow
 
-When the session supports subagents, the primary agent delegates independent
-subtasks to relevant roles from [.codex/agents](.codex/agents) and coordinates
-scope, integration, and delivery. Use the role IDs from the
-[team roster](CONTRIBUTING.md#working-with-codex-subagents) when delegating
-and use the names in handoffs and reports. Involve Irena (`project_leader`)
-when coordination spans several roles or dependent workstreams.
+Use one lean workflow. The primary agent owns coordination and can implement
+directly. Delegate only a bounded specialist question, genuinely independent
+work, or independent product acceptance. Do not start a coordinator, duplicate
+reviewer or additional session merely because a role exists. Use Irena when
+dependency management needs a separate owner. Give every edited file one writer.
 
-When asked to review current changes, use the relevant project subagents in
-read-only mode. Relay findings and dependencies between roles and present one
-consolidated report. Use `target_integration_tester` for software verification,
-including static analysis, lint, unit, integration and qualification checks.
-Assign system tests on production or other real deployment environments only
-to `end_user_validator`, including smoke, degradation and recovery scenarios.
-Preserve the authorization rules for live actions.
+Beads owns tasks, dependencies, owners, blockers, decisions and handoffs. Use
+`bd ready`, `bd show <id>` and `bd update <id> --claim` (or `bd.cmd` on Windows).
+Record a concise comment at a meaningful transition: ID, revision, result or
+blocker, evidence reference and next action. Close only verified scope with
+`bd close <id> --reason "<outcome and evidence reference>"`. Read the assigned
+issue and relevant new comments on resumption. Agent Mail is not used.
 
-Use these tools for project work:
+### Work size and independent acceptance
 
-- **Beads** tracks work items, owners, blockers, and status. Use `bd ready` to
-  find available work or `bd show <issue-id>` to open the assigned item. On
-  Windows, use `bd.cmd` if needed. Reference the Beads ID in handoffs. The
-  assigned owner updates status, and read-only reviewers send their findings to
-  that owner or the primary agent.
-- **MCP Agent Mail** carries local handoffs, findings, and acknowledgements
-  between roles. Use the existing role mailbox in the local project and include
-  the Beads ID in the subject. End every message and reply with a separate
-  final line containing `— <roster first name>`, for example `— Irena`. Use the
-  name from the team roster for the signature and the generated Agent Mail
-  mailbox identifier for routing. Report unavailable access to the primary
-  agent so they can relay the handoff.
-- **Spec Kit** guides work on a feature through its approved stages. Read the
-  active artifacts before acting and record decisions or evidence in the
-  applicable artifact. Preserve the workflow's approval gates.
+Plan one task per coherent, independently observable outcome, rather than per
+file, command or reviewer. Group related implementation and regression work;
+split only for a real dependency, separate writer, permission boundary or useful
+checkpoint. Prefer one acceptance batch for a complete contract or user journey.
+Map every requirement and case to the batch and report individual failures;
+batching must not hide missing cases or unblock unfinished prerequisites.
 
-For Spec Kit work, delegate within the active stage and preserve the workflow's
-approval gates and task dependencies. Record durable handoffs in the
-[artifacts and Agent Mail threads](CONTRIBUTING.md#sharing-decisions-and-evidence).
-For independent verification, start a fresh role context with the requirement,
-approved interfaces, acceptance question and permitted evidence. Have the role
-record its expected result before showing it the implementation or peer findings.
-Use the [Beads task procedure](CONTRIBUTING.md#executing-spec-kit-tasks-with-beads)
-after the Spec Kit tasks stage registers its generated graph directly in
-Beads. Keep all task state there. Author new requirements and architectural
-decisions in StrictDoc and reference their UIDs from the feature brief and plan.
-Follow the
-[target verification and acceptance rules](CONTRIBUTING.md#target-verification-and-acceptance)
-for work involving a deployed system or operator validation.
+For contract work, use one tester to derive expected results, counterexamples
+and a reproducible baseline before implementation, then assess another author's
+product code. Baseline authoring and product acceptance are distinct checkpoints;
+do not add a separate review of test authorship by default. Keep author GREEN
+separate from independent PASS. If the tester changes product code, another
+reviewer must accept that scope. Extra review needs a concrete risk or dispute.
 
-For release and deployment work, use the
-[release skill](.agents/skills/safetycomponent-release/SKILL.md) and the
-[release workflow](docs/RELEASE_WORKFLOW.md). Advance only when the required
-check results and applicable human authorization cover the candidate and target.
+Give an independent reviewer a fresh context (`fork_turns="none"` when supported):
+Beads ID, input revision, approved requirements and interfaces, acceptance
+question, case IDs, permitted files and evidence destination. Record expectations
+before showing the implementation or peer opinions. Read relevant excerpts and
+diffs first; expand only to resolve a specific question. Do not read old chats,
+whole mailboxes or unrelated sources to recover task state.
+
+### Working with Codex subagents
+
+Role instructions live in [.codex/agents](.codex/agents). Use only needed roles:
+
+| Name | Role ID | Responsibility |
+| --- | --- | --- |
+| Irena | `project_leader` | Dependencies and readiness when separate coordination is useful. |
+| Jurand | `ai_harness_engineer` | Workflow, agent instructions and evidence tooling. |
+| Bożena | `requirements_writer` | Requirements and traceability. |
+| Antek | `system_architect` | System boundaries and safety allocation. |
+| Ewa | `software_architect` | Software interfaces and compatibility. |
+| Wiesiek | `backend_engineer` | Backend implementation. |
+| Miro | `frontend_engineer` | Frontend implementation. |
+| Ola | `ui_designer` | Visual interaction and accessibility. |
+| Magda | `ux_manager` | Operator journeys and usability. |
+| Jurek | `target_integration_tester` | Independent software static, unit, integration and qualification verification. |
+| Hania | `end_user_validator` | Authorized real-environment system tests and operator validation. |
+
+### Sharing decisions and evidence
+
+Keep task state and handoffs in Beads, scope in `spec.md`, normative requirements
+in `requirements.sdoc`, ADRs in `architecture.sdoc`, and design in `plan.md` and
+`contracts/`. Keep case expectations in `verification.json` and procedures in
+`quickstart.md`. Store runtime evidence outside approval-pinned artifacts.
+Use one evidence manifest per accepted batch, with references to raw logs;
+summarize the result once in Beads and link it from the final report.
+
+Use the [evidence runner](docs/WORKFLOW_EVIDENCE.md) for repeatable local checks.
+Reuse only successful results with matching input and environment fingerprints
+and revision, after checking input coverage. Changed or unknown inputs require
+a rerun. Required completion and release checks always execute afresh. A cached
+result is a reused observation, not a new independent acceptance or human approval.
+
+For the first three comparable accepted batches, record uncached input plus
+output tokens, cached input separately, sessions, handoffs, repeated checks,
+elapsed time and acceptance rework in Beads. Compare per accepted outcome;
+target 30% less uncached input plus output without lost coverage or evidence.
+Telemetry is not billing; do not claim savings before measuring.
+
+## Spec Kit
+
+The [workflow](.specify/workflows/speckit/workflow.yml) runs
+`specify → plan → tasks → implement`. Keep human specification and plan approval
+gates and deterministic revision/graph checks. Delegate within the active stage
+only when useful. Pass the feature directory explicitly; use an unused number
+for a new feature. Do not resume a user-paused feature because its workflow changed.
+
+### Validating requirements and architecture
+
+```powershell
+python -m pip install -r tools/requirements-strictdoc.txt
+python tools/strictdoc_workflow.py requirements docs/features/<feature>
+python tools/strictdoc_workflow.py architecture docs/features/<feature> --verification-plan
+```
+
+Use the [requirements](.specify/templates/overrides/strictdoc-requirements.sdoc)
+and [ADR](.specify/templates/overrides/strictdoc-architecture.sdoc) templates.
+Preserve published UIDs and review scope, HARA coverage, SYS-to-SW allocation,
+interfaces and measurable acceptance. Changed approval-pinned inputs require
+renewed review; workflow simplification does not approve product changes.
+
+### Planning verification
+
+Before plan approval write `verification.json` with `cases`, each containing a
+stable `id`, `requirements`, `method` and observable `expected` result. Cover
+every `STAKEHOLDER` requirement with `stakeholder`, every `SYS` with `system`,
+and every `SW` with `static`, `unit` or `integration` cases. Procedures, test
+selectors, inputs and authorized target conditions belong in `quickstart.md`.
+Use case IDs in verification task descriptions and execution evidence.
+
+### Executing Spec Kit tasks with Beads
+
+The tasks stage registers the graph directly with
+`python tools/register_speckit_tasks.py docs/features/<feature> --stdin` and
+checks it with the same command using `--check` instead of `--stdin`. Stop on
+failure. Select only ready tasks in the verified feature graph. Preserve direct
+prerequisites and stable task IDs. Retry interrupted registration with the same
+graph. Existing fine-grained tasks may share an acceptance batch, but remain
+open until their own completion criteria pass. Repartition a registered graph
+only through an explicit plan/graph revision with old-to-new IDs and evidence
+links; never silently relabel unfinished work as completed.
+
+For an existing-contract bug, record the requirement, revision and reproduction
+in Beads, derive expected behavior independently, reproduce before the fix and
+verify the fix plus relevant regressions. Changed required behavior returns to
+specification and plan approval.
+
+### Target verification and acceptance
+
+Jurek owns independent software verification in local or simulated environments.
+Hania exclusively owns system tests on authorized real deployments, including
+smoke, degradation, recovery and restoration. Record exact candidate, target,
+configuration fingerprint, case/requirement IDs, expected and observed results,
+and restoration outcome. Keep software evidence, system evidence and human
+acceptance distinct. Simulations do not establish deployed behavior.
+
+For releases and live actions use the
+[release skill](.agents/skills/safetycomponent-release/SKILL.md),
+[release workflow](docs/RELEASE_WORKFLOW.md) and
+[verification/recovery runbook](safety_component/DOCS.md#verification).
+Human authorization must cover the exact candidate, target, actions and time
+window. Fault injection or restart exercises require an explicitly authorized
+isolated target and agreed stop/restoration steps. Stop on failed or missing
+required evidence; never infer permission from a local PASS.
+
+### Exporting the safety documentation
+
+Run `python tools/export_safety_docs.py` after installing the pinned StrictDoc
+dependencies above. Review `build/strictdoc/html/index.html` for requirement
+traces; the export also creates `build/strictdoc/json/index.json`.
 
 ## Always
 
@@ -157,6 +251,20 @@ check results and applicable human authorization cover the candidate and target.
 - The backend tests use the bundled AppDaemon Hass stub under
   `backend/tests/appdaemon`.
 
+## Development setup
+
+From the repository root, create and activate `.venv`, then install development
+dependencies:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements-dev.txt
+```
+
+For the frontend use the Node.js version in `frontend/.nvmrc`, then run `npm ci`
+from `frontend/`. Follow its existing React/TypeScript/Vite patterns and scripts.
+
 ## Validation commands
 
 Run backend checks from the repository root:
@@ -196,3 +304,10 @@ configuration example, test command, or implementation claim.
 - Push only when requested or when continuing an explicitly authorized publish
   workflow.
 - Report the branch, commit, validation results, and any remaining gaps.
+- In a PR include the user/safety outcome, affected requirement and runtime IDs,
+  configuration/migration impact, exact validation results and remaining gaps.
+  Add screenshots when needed to review a visible UI change. Do not commit
+  installation-owned `user_config.yml`, generated `app_cfg.yaml` or local evidence.
+- Record unrelated baseline failures without rewriting unrelated files or
+  reporting the check as passed. Discuss evidence respectfully and resolve
+  safety concerns with a concrete decision.

@@ -4,7 +4,7 @@ workflow:
   name: "SafetyComponent Feature Delivery"
   version: "2.0.0"
   author: "SafetyComponent"
-  description: "Review StrictDoc artifacts, then dispatch implementation from the Beads graph"
+  description: "Lean delivery: review StrictDoc artifacts, implement coherent outcomes from Beads, and batch independent product acceptance"
 
 requires:
   speckit_version: ">=1.4.0"
@@ -92,7 +92,9 @@ steps:
     command: speckit.tasks
     integration: codex
     input:
-      args: "SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}"
+      args: |-
+        SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}
+        Use outcome-sized tasks and coherent acceptance batches under AGENTS.md. Keep baseline before implementation and independent product acceptance; do not add a separate test-authorship review by default.
 
   - id: validate-task-graph
     type: shell
@@ -106,7 +108,9 @@ steps:
     command: speckit.implement
     integration: codex
     input:
-      args: "SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}"
+      args: |-
+        SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}
+        Follow the lean workflow in AGENTS.md. Use Beads comments and one evidence manifest per batch, delegate only when useful, and preserve independent product acceptance and all authorization gates. Do not resume user-paused work.
 
   - id: verify-completion
     type: shell

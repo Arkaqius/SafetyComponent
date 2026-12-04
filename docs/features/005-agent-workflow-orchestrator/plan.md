@@ -195,8 +195,44 @@ software qualification; separately authorized system/operator acceptance.
 
 Jurek owns software evidence, including deterministic fault injection at each
 outbox/publication boundary. Hania owns system and stakeholder verification on
-an authorized isolated Compose target. Irena tracks authorization, candidate
-fingerprints, evidence and unresolved findings. No design case is a test result.
+an authorized isolated Compose target. The primary agent tracks authorization,
+candidate fingerprints, evidence and unresolved findings; involve Irena only
+when dependency coordination needs a separate owner. No design case is a test result.
+
+### Execution and acceptance batches
+
+Apply the [lean workflow](../../../AGENTS.md#lean-workflow). The existing task
+IDs retain their scope, dependencies and evidence. Use the following batches
+for dispatch planning and independent acceptance, with one short Beads handoff
+and evidence manifest per batch. A batch groups reporting and verification;
+its members start only when their own prerequisites are satisfied.
+
+| Batch | Existing tasks | Observable acceptance boundary |
+| --- | --- | --- |
+| Runtime foundation | T013–T016 | Persisted submission identity and managed-process lifecycle. |
+| Execution lifecycle | T017–T022 | Dispatch, observable status, cancellation and ownership fencing. |
+| Artifacts | T023–T026 | Immutable publication, discovery and verified download. |
+| Gates and review | T027–T030 | Deterministic evidence gates and bound human decisions. |
+| Real adapters | T031–T037 | Shared adapter contract and actual runtime, skills, StrictDoc and Beads integrations. |
+| Recovery journey | T038–T041 | Restart/reconciliation and representative end-to-end continuation. |
+| Product interfaces | T042–T049 | Consistent HTTP, MCP and localized browser journeys. |
+| Candidate qualification | T050–T054 | Packaging, complete software checks and usable operator/developer guidance. |
+| Authorized acceptance | T055–T061 | Human authorization, real-target cases, restoration and actual human acceptance. |
+
+For each software batch the tester records expected results and baseline before
+the corresponding implementation, then independently accepts another author's
+product code with per-case verdicts. Existing baseline evidence can be used only
+after checking its applicability. An author result is not independent PASS.
+No additional test-authorship review is required by default. Keep software,
+system, restoration and actual-human verdicts separate even when they share a
+manifest. Preserve all 61 verification cases and the live-authorization gates.
+
+New decompositions should use a baseline checkpoint, an implementation outcome
+and independent acceptance for a coherent contract, splitting further only for
+ownership, dependencies or authorization. Repartitioning registered tasks is a
+separate graph revision with old-to-new IDs and retained evidence. Batch labels
+alone do not change the registered graph or close tasks. Changes to this plan
+and its linked procedures require renewed plan review before product work resumes.
 
 The [verification plan](verification.json) supplies stable cases and complete
 requirement coverage; [quickstart](quickstart.md) defines prerequisites, commands,

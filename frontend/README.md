@@ -483,4 +483,4 @@ npm run sync
 Wygenerowany plik `src/supported-types.d.ts` rozszerzy typy encji oraz usług `@hakit/core`.
 
 Zasady zgłaszania zmian, wymagane testy i oczekiwania dla pull requestów opisuje
-[główny przewodnik współpracy](../CONTRIBUTING.md).
+[główny przewodnik współpracy](../AGENTS.md).
