@@ -1,0 +1,13 @@
+# Project defaults for new trusted Codex sessions; no credentials belong here.
+model_reasoning_effort = "medium"
+tool_output_token_limit = 4000
+
+[agents]
+enabled = false
+
+[mcp_servers.mcp-agent-mail]
+enabled = false
+url = "http://127.0.0.1:8765/api/"
+bearer_token_env_var = "SAFETYCOMPONENT_AGENT_MAIL_TOKEN"
+startup_timeout_sec = 20
+enabled_tools = ["health_check", "ensure_project", "register_agent", "send_message", "fetch_inbox", "search_messages", "acknowledge_message", "reply_message", "whois"]

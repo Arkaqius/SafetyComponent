@@ -187,6 +187,7 @@ cython_debug/
 # Share Codex agent definitions and keep local artifacts ignored.
 !/.codex/
 /.codex/*
+!/.codex/config.toml
 !/.codex/agents/
 /.codex/agents/*
 !/.codex/agents/*.toml

@@ -147,6 +147,14 @@ do not reconstruct state from old chats or full logs. Compaction is a lossy cont
 summary, not durable project storage. Keep secrets out of checkpoints. Do not
 silently change global Codex compaction settings.
 
+Project Codex defaults live in [.codex/config.toml](.codex/config.toml): one
+agent, medium reasoning and a 4000-token tool-output history budget. Host or
+session overrides can take precedence; changing this file does not reconfigure
+an already running chat. Do not truncate safety instructions with a document cap.
+Use the [local RTK pilot](docs/WORKFLOW_EVIDENCE.md#rtk-output-pilot) for concise
+exploratory command output. Required evidence checks retain raw logs and exit
+codes through the evidence runner; filtered output alone is not test evidence.
+
 ## Spec Kit
 
 The [workflow](.specify/workflows/speckit/workflow.yml) runs
