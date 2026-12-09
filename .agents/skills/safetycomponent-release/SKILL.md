@@ -10,12 +10,11 @@ first gate without evidence for the requested candidate and target. Use the
 assigned Beads issue and approved requirements to identify the applicable
 scenarios.
 
-Assign software static analysis, lint, unit, integration and qualification
-checks to `target_integration_tester`. Assign system verification on production
-or other real deployment environments exclusively to `end_user_validator`,
-including target preflight, smoke, end-to-end, degradation, recovery,
-restoration and operator validation. Keep live actions within the recorded
-human authorization.
+The active agent performs software checks and explicitly authorized system
+procedures under the single-agent policy in AGENTS.md. Do not assign additional
+agents unless the user explicitly requests them. Preserve distinct software,
+system, restoration and actual human verdicts, including any explicit independent
+gate. Keep live actions within the recorded exact human authorization.
 
 1. Resolve the candidate commit, image digest, target alias, configuration
    fingerprint and required checks. Read actual CI results and record links.
