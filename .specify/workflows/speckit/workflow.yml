@@ -4,7 +4,7 @@ workflow:
   name: "SafetyComponent Feature Delivery"
   version: "2.0.0"
   author: "SafetyComponent"
-  description: "Lean delivery: review StrictDoc artifacts, implement coherent outcomes from Beads, and batch independent product acceptance"
+  description: "Single-agent delivery: review StrictDoc artifacts, implement and verify coherent Beads outcomes, retain human approval gates"
 
 requires:
   speckit_version: ">=1.4.0"
@@ -76,7 +76,7 @@ steps:
 
   - id: review-plan
     type: gate
-    message: "Review the plan, ADRs, contracts and verification.json. Confirm methods, expected outcomes and target conditions. Assign software verification to target_integration_tester and system tests on production or other real deployment environments to end_user_validator before generating tasks."
+    message: "Review the plan, ADRs, contracts and verification.json. Confirm methods, expected outcomes and target conditions. The active agent owns implementation and author verification; retain human acceptance and exact authorization for real-target actions. Additional agents require an explicit user request."
     options: [approve, reject]
     on_reject: abort
 
@@ -94,7 +94,7 @@ steps:
     input:
       args: |-
         SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}
-        Use outcome-sized tasks and coherent acceptance batches under AGENTS.md. Keep baseline before implementation and independent product acceptance; do not add a separate test-authorship review by default.
+        Use outcome-sized tasks under AGENTS.md. The same agent owns baseline, implementation and author verification. Do not add coordinator or reviewer tasks by default. Preserve all case coverage and explicit human or independent acceptance gates.
 
   - id: validate-task-graph
     type: shell
@@ -110,7 +110,7 @@ steps:
     input:
       args: |-
         SPECIFY_FEATURE_DIRECTORY={{ inputs.feature_directory }}
-        Follow the lean workflow in AGENTS.md. Use Beads comments and one evidence manifest per batch, delegate only when useful, and preserve independent product acceptance and all authorization gates. Do not resume user-paused work.
+        Follow the single-agent workflow in AGENTS.md. Work sequentially, keep short Beads checkpoints and one evidence manifest per batch. Do not delegate unless the user explicitly requests it. Report own verification honestly and preserve all human and live-action authorization gates. Commit and push verified outcomes when authorized. Do not resume user-paused work.
 
   - id: verify-completion
     type: shell

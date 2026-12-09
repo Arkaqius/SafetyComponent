@@ -65,8 +65,10 @@ selected files are unchanged. Reused rows preserve their original timestamps.
 
 The runner's PASS means command exit status zero with stable declared inputs.
 The verifier must still inspect assertion results, skipped cases and coverage,
-record per-case expected/observed results, and decide independent acceptance.
-An author's manifest is author evidence. Reuse never supplies new real-target
+record per-case expected/observed results, and report author verification in the
+default single-agent workflow. Independent acceptance requires an actual separate
+review explicitly requested by the user. An author's manifest is author evidence.
+Reuse never supplies new real-target
 observations or replaces human approval. Run required final checks afresh.
 
 ## Store and hand off
