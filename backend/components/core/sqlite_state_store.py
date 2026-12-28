@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,7 @@ class SqliteStateError(OSError):
 
     def __init__(self, operation: str, error: sqlite3.Error) -> None:
         self.operation = operation
+        self.blocking_store: str | None = None
         code = getattr(error, "sqlite_errorcode", None)
         if code is not None:
             self.sqlite_errorname: str = _SQLITE_STORAGE_CODES.get(
@@ -107,37 +109,63 @@ def storage_write_budget(
         state.budget = previous
 
 
+@dataclass(frozen=True, eq=False)
+class _WriterTurn:
+    namespace: str
+
+
 class _WriteCoordinator:
-    """Serialize mutations with foreground priority and finite admission waits."""
+    """Give callbacks the first handoff and bound how often they overtake workers."""
 
     def __init__(self) -> None:
         self.condition = Condition(RLock())
         self.owner: int | None = None
+        self._owner_store: str | None = None
         self.depth = 0
-        self.foreground_waiters = 0
+        self._foreground: deque[_WriterTurn] = deque()
+        self._background: deque[_WriterTurn] = deque()
+        self._background_turn = False
+
+    @property
+    def foreground_waiters(self) -> int:
+        """Report pending foreground admissions while the condition lock is held."""
+        return len(self._foreground)
+
+    def _next_turn(self) -> _WriterTurn:
+        if self._background_turn and self._background:
+            return self._background[0]
+        return (self._foreground or self._background)[0]
 
     @contextmanager
-    def mutation(self, budget: _WriteBudget) -> Iterator[None]:
+    def mutation(self, budget: _WriteBudget, namespace: str) -> Iterator[None]:
         identity = get_ident()
         with self.condition:
-            foreground = not budget.background
-            if foreground:
-                self.foreground_waiters += 1
-                self.condition.notify_all()
-            try:
-                while self.owner not in (None, identity) or (
-                    self.owner is None and budget.background and self.foreground_waiters
-                ):
-                    started = monotonic()
-                    self.condition.wait(timeout=min(0.01, budget.remaining()))
-                    budget.consume(monotonic() - started)
+            if self.owner == identity:
                 budget.remaining()
-                self.owner = identity
-                self.depth += 1
-            finally:
-                if foreground:
-                    self.foreground_waiters -= 1
+            else:
+                waiting = self._background if budget.background else self._foreground
+                turn = _WriterTurn(namespace)
+                waiting.append(turn)
                 self.condition.notify_all()
+                blocker = None
+                try:
+                    while self.owner is not None or self._next_turn() is not turn:
+                        if self._owner_store is not None:
+                            blocker = self._owner_store
+                        started = monotonic()
+                        self.condition.wait(timeout=min(0.01, budget.remaining()))
+                        budget.consume(monotonic() - started)
+                    budget.remaining()
+                    self.owner = identity
+                    self._owner_store = namespace
+                    self._background_turn = not budget.background and bool(self._background)
+                except SqliteStateError as exc:
+                    exc.blocking_store = blocker
+                    raise
+                finally:
+                    waiting.remove(turn)
+                    self.condition.notify_all()
+            self.depth += 1
         try:
             yield
         finally:
@@ -145,6 +173,7 @@ class _WriteCoordinator:
                 self.depth -= 1
                 if not self.depth:
                     self.owner = None
+                    self._owner_store = None
                 self.condition.notify_all()
 
 
@@ -182,20 +211,20 @@ class SqliteStateDatabase:
         self._coordinator = _database_coordinator(self.path)
 
     @contextmanager
-    def _mutation_access(self, connection: sqlite3.Connection) -> Iterator[None]:
+    def _mutation_access(self, connection: sqlite3.Connection, namespace: str) -> Iterator[None]:
         """Coordinate both ordinary transactions and initial WAL conversion."""
-        with storage_write_budget() as budget, self._coordinator.mutation(budget):
+        with storage_write_budget() as budget, self._coordinator.mutation(budget, namespace):
             timeout_ms = max(0, int(min(_BUSY_TIMEOUT_SECONDS, budget.remaining()) * 1000))
             connection.execute(f"PRAGMA busy_timeout = {timeout_ms}")
             yield
 
     @contextmanager
-    def write_transaction(self, connection: sqlite3.Connection) -> Iterator[None]:
+    def write_transaction(self, connection: sqlite3.Connection, *, namespace: str = "database_setup") -> Iterator[None]:
         """Keep all namespace mutations in one bounded process admission policy.
 
         @relation(SWR-NOT-017, scope=function, role=Implementation)
         """
-        with self._mutation_access(connection):
+        with self._mutation_access(connection, namespace):
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.Error as exc:
@@ -232,7 +261,7 @@ class SqliteStateDatabase:
                 raise ValueError("Missing SafetyComponent database identity")
             mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode != "wal":
-                with self._mutation_access(connection):
+                with self._mutation_access(connection, "wal_setup"):
                     mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if mode != "wal":
                 raise ValueError("SafetyComponent state requires WAL journaling")
@@ -339,11 +368,8 @@ class SqliteStateStore:
         sections = self._encode_sections(payload)
         with self.database.connect() as connection:
             self._ensure_imported(connection)
-            with self.database.write_transaction(connection):
-                # Compare only at the serialized SQLite write turn: another
-                # instance or an in-flight B may have replaced previously saved A.
-                if self._stored_sections(connection) != sections:
-                    self._write(connection, sections)
+            with self.database.write_transaction(connection, namespace=self.name):
+                self._write(connection, sections)
 
     def _check_size(self, payload: Mapping[str, Any]) -> None:
         if (
@@ -379,7 +405,7 @@ class SqliteStateStore:
                 self.legacy_validator(payload)
             digest = hashlib.sha256(raw).hexdigest()
         sections = self._encode_sections(payload)
-        with self.database.write_transaction(connection):
+        with self.database.write_transaction(connection, namespace=self.name):
             if connection.execute(
                 "SELECT 1 FROM stores WHERE name=?", (self.name,)
             ).fetchone():
@@ -474,6 +500,8 @@ class SqliteStateStore:
         # Large histories must not submit an UPSERT for every unchanged record
         # while other namespaces wait for the shared writer.
         existing = self._stored_sections(connection)
+        if existing == sections:
+            return
         for section, encoded in sections.items():
             previous = existing.get(section)
             if previous == encoded:

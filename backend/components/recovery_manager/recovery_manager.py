@@ -357,6 +357,8 @@ class RecoveryManager:
             self.diagnostics_observer("persistence", not self._storage_available, detail="recovery_state", operation="save")
         if result.error is not None:
             detail = f" [storage stage={result.storage_operation}]" if result.storage_operation else ""
+            if result.blocking_store:
+                detail += f" [last blocking store={result.blocking_store}]"
             self.hass_app.log(
                 f"Unable to persist recovery state: snapshot write failed ({result.error}){detail}",
                 level="ERROR",
@@ -366,6 +368,8 @@ class RecoveryManager:
                 f" [storage stage={result.superseded_storage_operation}]"
                 if result.superseded_storage_operation else ""
             )
+            if result.superseded_blocking_store:
+                detail += f" [last blocking store={result.superseded_blocking_store}]"
             self.hass_app.log(
                 "Unable to persist recovery state: superseded snapshot write failed "
                 f"({result.superseded_error}){detail}",

@@ -37,6 +37,8 @@ class WriteResult:
     superseded_error: str | None = None
     storage_operation: str | None = None
     superseded_storage_operation: str | None = None
+    blocking_store: str | None = None
+    superseded_blocking_store: str | None = None
 
 
 class SnapshotWriter:
@@ -141,6 +143,9 @@ class SnapshotWriter:
                     previous.storage_operation if previous.error
                     else previous.superseded_storage_operation
                 ),
+                superseded_blocking_store=(
+                    previous.blocking_store if previous.error else previous.superseded_blocking_store
+                ),
             )
         self._result = result
 
@@ -178,7 +183,7 @@ class SnapshotWriter:
                 except sqlite_state_store.SqliteStateError as exc:
                     failure = WriteResult(
                         request.owner, request.revision, exc.sqlite_errorname,
-                        storage_operation=exc.operation,
+                        storage_operation=exc.operation, blocking_store=exc.blocking_store,
                     )
                     if exc.sqlite_errorname != "SQLITE_BUSY" or attempt == len(_BUSY_RETRY_DELAYS):
                         return failure

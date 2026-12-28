@@ -238,6 +238,7 @@ class FaultManager:
         )
         payload = dict(current_attributes) if isinstance(current_attributes, dict) else {}
         payload.pop("extended_data", None)
+        contributors = self._configured_contributors(fault)
         payload.update(
             fault_id=fault.name,
             active=fault.evaluation.active,
@@ -245,8 +246,8 @@ class FaultManager:
             latched=fault.evaluation.latched,
             level=f"level_{fault.level}",
             category=fault.category.value,
-            contributors=self._configured_contributors(fault)[:64],
-            contributors_total=len(self._configured_contributors(fault)),
+            contributors=contributors[:64],
+            contributors_total=len(contributors),
             active_contributors=sorted(fault.evaluation.active_contributors)[:64],
             active_contributors_total=len(fault.evaluation.active_contributors),
         )
