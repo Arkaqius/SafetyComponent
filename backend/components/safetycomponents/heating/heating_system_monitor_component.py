@@ -292,7 +292,9 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                     latch.active = True
                     latch.status = "UNEVALUABLE"
                     latch.reason = "storage_unavailable"
-                self.event_bus.publish("evaluation_unavailable", symptom_id=name)
+                # R04 can still establish a failure from fresh observations.
+                if self._bindings[name][1] != "R04" or latch.status != "FAIL":
+                    self.event_bus.publish("evaluation_unavailable", symptom_id=name)
         # Pending/unavailable contributors have already invalidated their old
         # results. Publish current failures before any qualified group clears.
         self._flushing_publications = True
@@ -460,11 +462,9 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 if (
                     rule != "R01"
                     and (self._restore_error or self._save_error)
-                    and not (rule in {"R10", "R11"} and outcome.violation is True)
+                    and not (rule in {"R04", "R10", "R11"} and outcome.violation is True)
                 ):
-                    outcome = HeatingResult(
-                        rule == "R01" or None, "storage_unavailable"
-                    )
+                    outcome = HeatingResult(None, "storage_unavailable")
                 self._qualify(symptom_id, outcome, mono)
             selected = {
                 symptom: latch
