@@ -61,11 +61,14 @@ requests a new BMAD installation.
 
 ## Lean workflow
 
-Use one lean workflow. The primary agent owns coordination and can implement
-directly. Delegate only a bounded specialist question, genuinely independent
-work, or independent product acceptance. Do not start a coordinator, duplicate
-reviewer or additional session merely because a role exists. Use Irena when
-dependency management needs a separate owner. Give every edited file one writer.
+Use one agent in one chat by default. That agent reads the assigned Beads issue,
+implements, tests, records evidence, commits and pushes when authorized, then
+takes the next ready task. Do not spawn subagents, coordinators, reviewers or
+parallel chats unless the user explicitly requests them for the current work.
+Role names in existing tasks and plans describe responsibilities, not required
+agent sessions. Apply this execution policy without rewriting stable task IDs,
+dependencies, fingerprints or approval-pinned artifacts.
+Legacy workflow-only reviewer splits do not create an additional approval gate.
 
 Beads owns tasks, dependencies, owners, blockers, decisions and handoffs. Use
 `bd ready`, `bd show <id>` and `bd update <id> --claim` (or `bd.cmd` on Windows).
@@ -83,14 +86,16 @@ checkpoint. Prefer one acceptance batch for a complete contract or user journey.
 Map every requirement and case to the batch and report individual failures;
 batching must not hide missing cases or unblock unfinished prerequisites.
 
-For contract work, use one tester to derive expected results, counterexamples
-and a reproducible baseline before implementation, then assess another author's
-product code. Baseline authoring and product acceptance are distinct checkpoints;
-do not add a separate review of test authorship by default. Keep author GREEN
-separate from independent PASS. If the tester changes product code, another
-reviewer must accept that scope. Extra review needs a concrete risk or dispute.
+For contract work, the same agent derives expected results, counterexamples and
+a reproducible baseline before implementation, then verifies the implementation
+and relevant regressions. Report this as author verification, never independent
+PASS. No separate tester or test-authorship review is required by default.
+Preserve historical independent verdicts. If a normative requirement or release
+gate explicitly requires independent or human acceptance, keep that verdict
+pending until the specified person or independently authorized review provides it;
+do not manufacture independence or spawn another agent to satisfy it.
 
-Give an independent reviewer a fresh context (`fork_turns="none"` when supported):
+Only when the user explicitly requests an independent reviewer, provide a fresh context:
 Beads ID, input revision, approved requirements and interfaces, acceptance
 question, case IDs, permitted files and evidence destination. Record expectations
 before showing the implementation or peer opinions. Read relevant excerpts and
@@ -99,21 +104,10 @@ whole mailboxes or unrelated sources to recover task state.
 
 ### Working with Codex subagents
 
-Role instructions live in [.codex/agents](.codex/agents). Use only needed roles:
+Role instructions live in [.codex/agents](.codex/agents). These are optional
+specialists for explicit user requests, not a dispatch roster for routine work:
 
-| Name | Role ID | Responsibility |
-| --- | --- | --- |
-| Irena | `project_leader` | Dependencies and readiness when separate coordination is useful. |
-| Jurand | `ai_harness_engineer` | Workflow, agent instructions and evidence tooling. |
-| Bożena | `requirements_writer` | Requirements and traceability. |
-| Antek | `system_architect` | System boundaries and safety allocation. |
-| Ewa | `software_architect` | Software interfaces and compatibility. |
-| Wiesiek | `backend_engineer` | Backend implementation. |
-| Miro | `frontend_engineer` | Frontend implementation. |
-| Ola | `ui_designer` | Visual interaction and accessibility. |
-| Magda | `ux_manager` | Operator journeys and usability. |
-| Jurek | `target_integration_tester` | Independent software static, unit, integration and qualification verification. |
-| Hania | `end_user_validator` | Authorized real-environment system tests and operator validation. |
+Read a specialist definition only when that specialist has been explicitly requested.
 
 ### Sharing decisions and evidence
 
@@ -136,12 +130,37 @@ elapsed time and acceptance rework in Beads. Compare per accepted outcome;
 target 30% less uncached input plus output without lost coverage or evidence.
 Telemetry is not billing; do not claim savings before measuring.
 
+### Bounded context and resumption
+
+Read relevant excerpts and diffs; keep raw command output in local evidence and
+return compact check summaries. Batch related checks. Do not reread unchanged
+files, poll agents, repeat passing checks or produce duplicate status reports
+without a concrete reason. Follow the host's required progress-update cadence.
+Keep telemetry lightweight: collect available counters once per completed outcome,
+not through repeated monitoring calls.
+
+Before a context compaction, chat change or interruption, leave one short Beads
+checkpoint: issue ID, branch/commit, changed files, decisions, checks and evidence
+paths, unresolved failures, authorization boundaries and exact next action.
+Resume from AGENTS.md, that issue and checkpoint, then inspect current git status;
+do not reconstruct state from old chats or full logs. Compaction is a lossy context
+summary, not durable project storage. Keep secrets out of checkpoints. Do not
+silently change global Codex compaction settings.
+
+Project Codex defaults live in [.codex/config.toml](.codex/config.toml): one
+agent, medium reasoning and a 4000-token tool-output history budget. Host or
+session overrides can take precedence; changing this file does not reconfigure
+an already running chat. Do not truncate safety instructions with a document cap.
+Use the [local RTK pilot](docs/WORKFLOW_EVIDENCE.md#rtk-output-pilot) for concise
+exploratory command output. Required evidence checks retain raw logs and exit
+codes through the evidence runner; filtered output alone is not test evidence.
+
 ## Spec Kit
 
 The [workflow](.specify/workflows/speckit/workflow.yml) runs
 `specify → plan → tasks → implement`. Keep human specification and plan approval
-gates and deterministic revision/graph checks. Delegate within the active stage
-only when useful. Pass the feature directory explicitly; use an unused number
+gates and deterministic revision/graph checks. Use the same single agent through
+the active stage. Pass the feature directory explicitly; use an unused number
 for a new feature. Do not resume a user-paused feature because its workflow changed.
 
 ### Validating requirements and architecture
@@ -186,8 +205,8 @@ specification and plan approval.
 
 ### Target verification and acceptance
 
-Jurek owns independent software verification in local or simulated environments.
-Hania exclusively owns system tests on authorized real deployments, including
+The active agent owns author software verification in local or simulated environments.
+The same agent may perform explicitly authorized system tests on real deployments, including
 smoke, degradation, recovery and restoration. Record exact candidate, target,
 configuration fingerprint, case/requirement IDs, expected and observed results,
 and restoration outcome. Keep software evidence, system evidence and human
@@ -301,6 +320,9 @@ configuration example, test command, or implementation claim.
 - Work on the current task branch unless the user requests another branch.
 - Stage only files belonging to the requested change.
 - Use concise, intentional commit messages.
+- Commit coherent verified outcomes regularly. When the user has authorized an
+  ongoing publish workflow, push each such checkpoint to the current branch's
+  configured remote; do not wait for a separate reminder after every task.
 - Push only when requested or when continuing an explicitly authorized publish
   workflow.
 - Report the branch, commit, validation results, and any remaining gaps.

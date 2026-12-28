@@ -96,7 +96,7 @@ class FaultManager:
         self.mqtt_entities = mqtt_entities
         self.evidence_journal = evidence_journal
         self.restriction_provider = restriction_provider
-        self.evaluation_reporting_deferred: Callable[[str], bool] | None = None
+        self.defer_evaluation_unavailable: Callable[[str], bool] | None = None
         self._symptom_contexts: dict[str, dict[str, str]] = {}
         self._retained_external_records: dict[str, "AssertionRecord"] = {}
         self._retained_indoor_records: dict[str, Any] = {}
@@ -238,6 +238,7 @@ class FaultManager:
         )
         payload = dict(current_attributes) if isinstance(current_attributes, dict) else {}
         payload.pop("extended_data", None)
+        contributors = self._configured_contributors(fault)
         payload.update(
             fault_id=fault.name,
             active=fault.evaluation.active,
@@ -245,8 +246,8 @@ class FaultManager:
             latched=fault.evaluation.latched,
             level=f"level_{fault.level}",
             category=fault.category.value,
-            contributors=self._configured_contributors(fault)[:64],
-            contributors_total=len(self._configured_contributors(fault)),
+            contributors=contributors[:64],
+            contributors_total=len(contributors),
             active_contributors=sorted(fault.evaluation.active_contributors)[:64],
             active_contributors_total=len(fault.evaluation.active_contributors),
         )
@@ -345,7 +346,7 @@ class FaultManager:
 
     def mark_evaluation_unavailable(self, symptom_id: str) -> None:
         """Record a failed or invalid evaluation without treating it as clear."""
-        if self.evaluation_reporting_deferred is not None and self.evaluation_reporting_deferred(symptom_id):
+        if self.defer_evaluation_unavailable is not None and self.defer_evaluation_unavailable(symptom_id):
             return
 
         symptom = self.symptoms[symptom_id]

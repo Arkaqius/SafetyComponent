@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-from threading import Event
+from threading import Event, current_thread
 from time import monotonic
 
 import pytest
@@ -66,7 +66,7 @@ def test_background_namespace_progresses_after_normal_writer_overlap(tmp_path: P
     assert evidence.load() == recovery.load() == {"generation": 1}
 
 
-def test_identical_snapshot_skips_record_mutations_but_observes_peer_updates(tmp_path: Path) -> None:
+def test_identical_snapshot_skips_record_mutations_but_observes_peer_updates(tmp_path: Path, monkeypatch) -> None:
     """SC88U-002: no-op is proved from SQLite, never from an instance cache.
 
     @relation(SWR-REC-006, scope=function, role=Test)
@@ -74,21 +74,54 @@ def test_identical_snapshot_skips_record_mutations_but_observes_peer_updates(tmp
     db = SqliteStateDatabase(tmp_path / "state.sqlite3")
     store = db.record_store("recovery_state", max_bytes=4096)
     store.save({"generation": "A"})
-    writes = []
-    original = store._write
+    statements = []
+    connect = sqlite3.connect
 
-    def record(connection, sections):
-        writes.append(True)
-        original(connection, sections)
+    def observe_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(statements.append)
+        return connection
 
-    store._write = record
+    monkeypatch.setattr(sqlite3, "connect", observe_connect)
     store.save({"generation": "A"})
-    assert writes == []
+    assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE")) for sql in statements)
     peer = SqliteStateDatabase(db.path).record_store("recovery_state", max_bytes=4096)
     peer.save({"generation": "B"})
+    statements.clear()
     store.save({"generation": "A"})
-    assert writes == [True]
+    assert sum(sql.startswith("INSERT INTO sections") for sql in statements) == 1
     assert peer.load() == {"generation": "A"}
+
+
+def test_large_history_update_only_submits_changed_records(tmp_path: Path, monkeypatch) -> None:
+    """SC88U-013: keep unrelated history out of the shared SQLite write turn.
+
+    @relation(SWR-NOT-017, scope=function, role=Test)
+    @relation(SWR-REC-006, scope=function, role=Test)
+    """
+    db = SqliteStateDatabase(tmp_path / "state.sqlite3")
+    store = db.record_store("recovery_state", max_bytes=1024 * 1024)
+    history = {str(index): {"value": index} for index in range(4000)}
+    store.save({"history": history, "generation": 0})
+
+    statements = []
+    connect = sqlite3.connect
+
+    def observe_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", observe_connect)
+    history["3999"] = {"value": -1}
+    store.save({"history": history, "generation": 1})
+    record_upserts = [
+        statement for statement in statements
+        if statement.startswith("INSERT INTO records ")
+    ]
+    assert len(record_upserts) == 1
+    assert sum(sql.startswith("SELECT section,record_key,position,value FROM records") for sql in statements) == 1
+    assert store.load() == {"history": history, "generation": 1}
 
 
 def test_synchronous_contention_keeps_existing_callback_wait_budget(tmp_path: Path) -> None:
@@ -159,6 +192,7 @@ def test_permanent_external_contention_is_bounded_and_preserves_commit(tmp_path:
         assert all(0 < timeout <= 50 for timeout in timeouts)
         result = writer.drain("current")
         assert (result.owner, result.revision, result.error) == ("current", 9, "SQLITE_BUSY")
+        assert result.storage_operation == "begin"
         assert store.load() == {"generation": 0}
     assert store.load() == {"generation": 0}
 
@@ -192,7 +226,7 @@ def test_sqlite_lock_wait_uses_only_remaining_foreground_budget(tmp_path: Path, 
     db.record_store("state", max_bytes=4096).save({"generation": 0})
 
     @contextmanager
-    def delayed_admission(budget):
+    def delayed_admission(budget, namespace):
         budget.consume(0.03)
         yield
 
@@ -251,7 +285,9 @@ def test_busy_retry_fences_obsolete_unsent_attempts(change: str) -> None:
         if change == "new_owner":
             writer.claim("new")
         writer.enqueue("new" if change == "new_owner" else "old", 2, {"generation": 2}, attempts.append)
-        raise SqliteStateError("fixture", sqlite3.OperationalError("database is locked"))
+        error = SqliteStateError("fixture", sqlite3.OperationalError("database is locked"))
+        error.blocking_store = "notification_state"
+        raise error
 
     writer.enqueue("old", 1, {"generation": 1}, first)
     executor.finish(0)
@@ -260,6 +296,8 @@ def test_busy_retry_fences_obsolete_unsent_attempts(change: str) -> None:
     assert attempts == [{"generation": 1}, {"generation": 2}]
     assert (result.revision, result.error) == (2, None)
     assert result.superseded_error == (None if change == "new_owner" else "SQLITE_BUSY")
+    assert result.superseded_storage_operation == (None if change == "new_owner" else "fixture")
+    assert result.superseded_blocking_store == (None if change == "new_owner" else "notification_state")
 
 
 @pytest.mark.parametrize("message", ["database or disk is full", "attempt to write a readonly database"])
@@ -355,6 +393,90 @@ def test_foreground_writer_is_admitted_before_a_waiting_background_writer(tmp_pa
     assert order == ["holder", "foreground", "background"]
 
 
+def test_core_reconnect_recovery_gets_a_turn_during_foreground_burst(tmp_path, monkeypatch) -> None:
+    """Keep foreground priority on the first handoff and bound recovery queue overtaking."""
+    db = SqliteStateDatabase(tmp_path / "state.sqlite3")
+    names = ("notification_state", "recovery_state", "fault_evidence_state", "safety_routines")
+    stores = {name: db.record_store(name, max_bytes=4096) for name in names}
+    entered, release, recovery_waiting = Event(), Event(), Event()
+    order = []
+    for name, store in stores.items():
+        store.save({"generation": 0})
+        original = store._write
+
+        def record(connection, sections, name=name, original=original):
+            if name == "notification_state":
+                entered.set()
+                assert release.wait(2)
+            order.append(name)
+            original(connection, sections)
+
+        monkeypatch.setattr(store, "_write", record)
+
+    condition = db._coordinator.condition
+    original_wait = condition.wait
+
+    def observe_wait(timeout=None):
+        if current_thread().name.startswith("recovery-test"):
+            recovery_waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(condition, "wait", observe_wait)
+    with ThreadPoolExecutor(max_workers=1) as active, ThreadPoolExecutor(max_workers=2) as foreground, ThreadPoolExecutor(max_workers=1, thread_name_prefix="recovery-test") as recovery:
+        holder = active.submit(stores["notification_state"].save, {"generation": 1})
+        try:
+            assert entered.wait(1)
+            writer = SnapshotWriter(recovery)
+            writer.claim("new-core-owner")
+            assert writer.enqueue("new-core-owner", 1, {"generation": 1}, stores["recovery_state"].save)
+            assert recovery_waiting.wait(1)
+            callbacks = [foreground.submit(stores[name].save, {"generation": 1}) for name in names[2:]]
+            with condition:
+                assert condition.wait_for(lambda: db._coordinator.foreground_waiters == 2, timeout=1)
+            release.set()
+            holder.result(timeout=1)
+            for callback in callbacks:
+                callback.result(timeout=1)
+            assert writer.wait_for_progress(1)
+            assert writer.drain("new-core-owner").error is None
+        finally:
+            release.set()
+
+    assert order[0] == "notification_state"
+    assert order[2] == "recovery_state"
+    assert stores["recovery_state"].load() == {"generation": 1}
+
+
+def test_writer_admission_failure_identifies_the_observed_holder(tmp_path, monkeypatch) -> None:
+    db = SqliteStateDatabase(tmp_path / "state.sqlite3")
+    notification = db.record_store("notification_state", max_bytes=4096)
+    recovery = db.record_store("recovery_state", max_bytes=4096)
+    notification.save({"generation": 0})
+    recovery.save({"generation": 0})
+    entered, release = Event(), Event()
+    original = notification._write
+
+    def hold(connection, sections):
+        entered.set()
+        assert release.wait(2)
+        original(connection, sections)
+
+    monkeypatch.setattr(notification, "_write", hold)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        holder = worker.submit(notification.save, {"generation": 1})
+        try:
+            assert entered.wait(1)
+            with pytest.raises(SqliteStateError) as failure:
+                recovery.save({"generation": 1})
+            assert failure.value.operation == "admission"
+            assert failure.value.sqlite_errorname == "SQLITE_BUSY"
+            assert failure.value.blocking_store == "notification_state"
+        finally:
+            release.set()
+        holder.result(timeout=1)
+    assert recovery.load() == {"generation": 0}
+
+
 def test_retained_writer_classifies_errors_after_storage_module_reload() -> None:
     """SC88U-012: retained process workers recognize reloaded storage exceptions.
 
@@ -381,7 +503,9 @@ def test_retained_writer_classifies_errors_after_storage_module_reload() -> None
             assert result.error is None, result
             assert len(attempts) == 2, attempts
         """)
-    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    # Use the repository's Hass stub in a portable subprocess, as in pytest.
+    tests_dir = Path(__file__).resolve().parent
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (tests_dir, tests_dir.parent))))
     # Bound a deadlocked child without treating loaded-host interpreter startup
     # as a product deadline; the child's write/receipt assertions stay unchanged.
     result = subprocess.run([sys.executable, "-B", "-c", script], env=env, capture_output=True, text=True, timeout=30)

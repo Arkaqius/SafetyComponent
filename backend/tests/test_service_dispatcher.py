@@ -26,6 +26,37 @@ def intent(broker, *, resource="notify/fixture", revision=1, tag="alarm", deadli
     )
 
 
+def test_core_reconnect_does_not_accumulate_dispatcher_ticks() -> None:
+    """A blocked owner receives a single overdue tick and fences the old timer on restart.
+
+    @relation(SWR-NOT-017, scope=function, role=Test)
+    """
+    broker, app, adapter = dispatcher()
+    assert len(app.handles) == 1
+    old_handle = next(iter(app.handles))
+    assert app.handles[old_handle][0] == "timer"
+    assert broker.enqueue(intent(broker, deadline=4)) == Admission.QUEUED
+    app.clock.advance(5)
+    app.deliver(old_handle)
+    assert not adapter.calls
+    assert len(app.handles) == 2
+    delayed_handle = max(app.handles)
+    assert app.handles[delayed_handle][2] > app.clock()
+
+    broker.stop()
+    broker.start()
+    fresh_handle = max(app.handles)
+    assert fresh_handle != delayed_handle
+    app.deliver(delayed_handle)
+    assert max(app.handles) == fresh_handle
+    broker.start()
+    assert max(app.handles) == fresh_handle
+    broker.enqueue(intent(broker))
+    app.deliver(fresh_handle)
+    assert len(adapter.calls) == 1
+    assert max(app.handles) != fresh_handle
+
+
 def test_lease_precedes_immediate_callback_and_owner_alone_applies_completion():
     broker, _, adapter = dispatcher()
     adapter.mode, adapter.result = "immediate", {"success": True, "result": None}

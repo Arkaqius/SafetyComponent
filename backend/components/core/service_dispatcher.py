@@ -14,7 +14,7 @@ from time import monotonic
 from typing import Any
 from uuid import uuid4
 
-from components.core.lifecycle import CancellationKind, LifecycleScope
+from components.core.lifecycle import LifecycleScope
 
 MAX_PENDING = 1024
 MAX_PENDING_BYTES = 4 * 1024 * 1024
@@ -353,10 +353,6 @@ class ServiceDispatcher:
         self.completion_failures = 0
         self.last_error: str | None = None
         self.service_failures: dict[str, str] = {}
-        self.scope.declare(
-            "completion_drain", CancellationKind.TIMER,
-            lambda cb: app.run_every(cb, "now", 0.05, __silent=True), self.tick, app.cancel_timer,
-        )
 
     @staticmethod
     def _resource_catalog(resources: list[ResourceSpec]) -> dict[str, ResourceSpec]:
@@ -385,9 +381,30 @@ class ServiceDispatcher:
         return len(self._pending)
 
     def start(self) -> None:
-        """Own a drain at least once per second without spawning service threads."""
+        """Poll completions without queueing repeat ticks behind a busy owner."""
+        if self.scope.eligible:
+            return
         self.scope.start()
         self.scope.set_enabled(True)
+        try:
+            self._schedule_drain()
+        except Exception:
+            self.scope.stop()
+            raise
+
+    def _schedule_drain(self) -> None:
+        self.scope.schedule(
+            "completion_drain", lambda cb: self.app.run_in(cb, 0.05, __silent=True),
+            self._drain_timer, self.app.cancel_timer,
+        )
+
+    def _drain_timer(self, **_: Any) -> None:
+        generation = self.scope.generation
+        try:
+            self.tick()
+        finally:
+            if self._owner_current(generation):
+                self._schedule_drain()
 
     def stop(self) -> None:
         """Invalidate unsent work; process leases remain tracked, never cancelled."""

@@ -7,7 +7,7 @@ Design and maintain AI workflows and the harness that runs them, including agent
 Check execution order, approval gates, recovery from failed or interrupted steps, and reproducibility. Verify changes locally with representative workflows and report environment gaps.
 Maintain the executable checks referenced in docs/RELEASE_WORKFLOW.md. Verify that failed or missing results block dependent steps and that evidence identifies the candidate checked.
 Maintain the agent roster, role descriptions, and agent instructions with the technical-documentation skill. Coordinate responsibility boundaries and handoffs with Irena and the primary agent, and resolve gaps or overlaps within the assigned scope.
-Keep software verification assigned to target_integration_tester and system verification on real deployed environments assigned to end_user_validator. Preserve human authorization and safety boundaries across workflows.
+Maintain the single-agent default in AGENTS.md; role definitions do not mandate delegation. Additional agents require an explicit user request. Preserve honest author/independent verdicts, human authorization and safety boundaries.
 Send the primary agent workflow decisions, verification evidence, and unresolved dependencies.
 Use the lean workflow and tools/workflow_evidence.py for local automated evidence. Keep handoffs in Beads; automate repetitive checks and avoid parallel status sources. Preserve independent product acceptance and explicit live-action authorization.
 """
