@@ -36,7 +36,7 @@ Note:
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping
+from typing import Any, Callable, Dict, Mapping
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -684,8 +684,12 @@ class SafetyFunctions(hass.Hass):
         grace_seconds = int(
             self.runtime_config["app_config"]["calibration"]["entity_monitor"]["startup_grace_seconds"]
         )
-        self.startup_grace = StartupGrace(self.event_bus, diagnostic_symptoms, grace_seconds)
-        self.fm.evaluation_reporting_deferred = self.startup_grace.defers
+        self.startup_grace = StartupGrace(
+            self.event_bus, diagnostic_symptoms, grace_seconds,
+            schedule_release=self._schedule_startup_grace_release,
+            batch_notifications=self.notify_man.batch_persistence,
+        )
+        self.fm.defer_evaluation_unavailable = self.startup_grace.defer_unavailable
         # Internal restrictions use current component-qualified evidence even
         # while operator diagnostic activation waits for startup to settle.
         self.event_bus.subscribe("symptom", self.degradation.observe, priority=-1)
@@ -1149,8 +1153,15 @@ class SafetyFunctions(hass.Hass):
         )
 
     def _finish_startup_grace(self, **_: Any) -> None:
-        """End startup qualification and refresh the frontend phase immediately."""
+        """Begin releasing qualified diagnostic observations at the deadline."""
         self._publish_evaluation_progress()
+
+    def _schedule_startup_grace_release(self, release: Callable[[], bool]) -> None:
+        def continue_release(**_: Any) -> None:
+            if release():
+                self._publish_evaluation_progress()
+
+        self._owned_root_timeout("startup_grace_release", continue_release, 0.05)
 
     def terminate(self) -> None:
         """Publish offline availability during a clean AppDaemon shutdown."""

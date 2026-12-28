@@ -170,6 +170,7 @@ class RecoveryManager:
         self._write_revision = 0
         self._write_error_revision = 0
         self._durable_revision = 0
+        self._next_save_log_at = 0.0
         self._pending_async_commands: dict[str, dict[str, Any]] = {}
         self._pending_report_receipts: dict[str, dict[str, Any]] = {}
         self._restore_attempted = False
@@ -335,6 +336,13 @@ class RecoveryManager:
                 self._write_error_revision = result.revision
         if result.error is None:
             self._durable_revision = max(self._durable_revision, result.revision)
+            now = time.monotonic()
+            if now >= self._next_save_log_at:
+                self._next_save_log_at = now + 60
+                self.hass_app.log(
+                    f"Recovery state saved (recovery_state:save, revision={result.revision})",
+                    level="INFO",
+                )
         for name, pending in tuple(self._pending_async_commands.items()):
             if pending["admitted"] or pending["write_revision"] != result.revision:
                 continue

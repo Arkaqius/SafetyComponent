@@ -7,7 +7,8 @@ import json
 import math
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Optional
 from uuid import uuid4
@@ -96,6 +97,8 @@ class NotificationManager:
         self._writer = snapshot_writer or (
             process_snapshot_writer("notification_state") if self._async_delivery else None
         )
+        self._batching_persistence = False
+        self._persistence_requested = False
         self._write_owner = uuid4().hex
         self._write_revision = 0
         self._durable_revision = 0
@@ -1051,7 +1054,25 @@ class NotificationManager:
             self.notification_config["wan_online_states"]
         )
 
+    @contextmanager
+    def batch_persistence(self) -> Iterator[None]:
+        """Serialize the latest notification state once per diagnostic release turn."""
+        if self._writer is None or self._batching_persistence:
+            yield
+            return
+        self._batching_persistence = True
+        try:
+            yield
+        finally:
+            self._batching_persistence = False
+            if self._persistence_requested:
+                self._persistence_requested = False
+                self._persist_state()
+
     def _persist_state(self) -> None:
+        if self._batching_persistence:
+            self._persistence_requested = True
+            return
         snapshot = {
             "version": _STATE_VERSION,
             "active_notifications": self.active_notification,

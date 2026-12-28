@@ -11,7 +11,7 @@ from SafetyFunctions import SafetyFunctions
 from components.core.fault_state_policy import FaultEvaluationStatus
 from components.core.degradation import RestrictionEffect
 from components.core.types_common import FaultState
-from .fixtures.hass_fixture import drain_responses, install_response_fakes
+from .fixtures.hass_fixture import drain_responses, finish_startup_release, install_response_fakes
 
 
 @pytest.fixture(autouse=True)
@@ -273,8 +273,8 @@ def test_gas_alarm_reaches_l1_fault_without_co_consensus(tmp_path, monkeypatch, 
     from components.core.startup_grace import StartupGrace
 
     startup_clock = [0.0]
-    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds: StartupGrace(
-        bus, ids, seconds, clock=lambda: startup_clock[0]))
+    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds, **kw: StartupGrace(
+        bus, ids, seconds, clock=lambda: startup_clock[0], **kw))
 
     monkeypatch.setattr(
         "SafetyFunctions.JsonFunctionalSafetyDiagnosticsStore",
@@ -355,7 +355,7 @@ def test_gas_alarm_reaches_l1_fault_without_co_consensus(tmp_path, monkeypatch, 
     assert app.fm.check_fault("InternalFlammableGasDetected") is FaultEvaluationStatus.FAIL
     assert app.fm.check_fault("SafetyAppHealth") is not FaultEvaluationStatus.FAIL
     startup_clock[0] = 600
-    app._finish_startup_grace()
+    finish_startup_release(app, monkeypatch)
     health_symptom = next(
         symptom_id for symptom_id, (_, kind) in monitor._symptom_bindings.items()
         if kind == "health"

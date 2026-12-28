@@ -72,6 +72,31 @@ def acknowledge_authorization(manager, executor):
     manager._drain_writes()
 
 
+def test_ordinary_recovery_state_save_commits_without_actuator_command(tmp_path) -> None:
+    """Record an ordinary operator proposal only after its SQLite commit.
+
+    @relation(SWR-REC-006, scope=function, role=Test)
+    """
+    database = SqliteStateDatabase(tmp_path / "safety_state.sqlite3")
+    store = database.record_store("recovery_state", max_bytes=1024 * 1024)
+    result = RecoveryResult({}, {}, ["Check the opening"], execution_policy="manual")
+    observer = Mock()
+    manager, broker, app, transport, executor, _, symptom, _ = build_recovery(
+        result, store=store, diagnostics_observer=observer,
+    )
+    assert not any("Recovery state saved" in message for _, message in app.logs)
+    executor.finish(0)
+    manager._drain_writes()
+    persisted = SqliteStateDatabase(database.path).record_store("recovery_state", max_bytes=1024 * 1024).load()
+    assert len(persisted["proposals"]) == 1
+    assert persisted["proposals"][0]["proposal_id"] == symptom.name
+    assert persisted["proposals"][0]["status"] == "TO_PERFORM"
+    observer.assert_called_with("persistence", False, detail="recovery_state", operation="save")
+    assert any("Recovery state saved" in message for _, message in app.logs)
+    broker.tick()
+    assert not transport.calls
+
+
 def test_command_waits_for_exact_consumed_permission_snapshot_and_owner_drain() -> None:
     manager, broker, _, transport, executor, store, symptom, _ = build_recovery()
     assert len(executor.jobs) == 1 and not transport.calls

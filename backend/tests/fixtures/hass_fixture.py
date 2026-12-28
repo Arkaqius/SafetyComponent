@@ -113,6 +113,24 @@ def mocked_hass_app_with_temp_component(mocked_hass, app_config_valid):
         yield app_instance, mocked_hass, mock_log_method, MockTemperatureComponent, mock_behaviors
 
 
+def finish_startup_release(app: Any, monkeypatch: Any) -> None:
+    """Deliver the driver's bounded continuations in startup integration tests."""
+    callbacks = []
+    schedule = app._owned_root_timeout
+
+    def capture(channel, callback, delay):
+        if channel == "startup_grace_release":
+            callbacks.append(callback)
+            return None
+        return schedule(channel, callback, delay)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(app, "_owned_root_timeout", capture)
+        app._finish_startup_grace()
+        while callbacks:
+            callbacks.pop(0)()
+
+
 def install_response_fakes(app_instance: Any, mocked_hass: Any, *, capture_only: bool = False) -> None:
     """Isolate process transport/storage while retaining production queue semantics."""
     if capture_only:
