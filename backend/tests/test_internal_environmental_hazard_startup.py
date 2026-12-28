@@ -14,6 +14,17 @@ from components.core.types_common import FaultState
 from .fixtures.hass_fixture import drain_responses, install_response_fakes
 
 
+@pytest.fixture(autouse=True)
+def isolate_diagnostics_file(tmp_path, monkeypatch):
+    """Keep simulated application startup away from the host runtime directory."""
+    from components.core.functional_safety_diagnostics import JsonFunctionalSafetyDiagnosticsStore
+
+    monkeypatch.setattr(
+        "SafetyFunctions.JsonFunctionalSafetyDiagnosticsStore",
+        lambda: JsonFunctionalSafetyDiagnosticsStore(tmp_path / "functional_safety.json"),
+    )
+
+
 def _retention_configuration(tmp_path):
     backend = Path(__file__).parents[1]
     raw = compile_config(user_path=backend / "config" / "user_config.example.yml",
