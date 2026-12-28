@@ -91,6 +91,36 @@ def test_identical_snapshot_skips_record_mutations_but_observes_peer_updates(tmp
     assert peer.load() == {"generation": "A"}
 
 
+def test_large_history_update_only_submits_changed_records(tmp_path: Path, monkeypatch) -> None:
+    """SC88U-013: keep unrelated history out of the shared SQLite write turn.
+
+    @relation(SWR-NOT-017, scope=function, role=Test)
+    @relation(SWR-REC-006, scope=function, role=Test)
+    """
+    db = SqliteStateDatabase(tmp_path / "state.sqlite3")
+    store = db.record_store("recovery_state", max_bytes=1024 * 1024)
+    history = {str(index): {"value": index} for index in range(4000)}
+    store.save({"history": history, "generation": 0})
+
+    statements = []
+    connect = sqlite3.connect
+
+    def observe_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", observe_connect)
+    history["3999"] = {"value": -1}
+    store.save({"history": history, "generation": 1})
+    record_upserts = [
+        statement for statement in statements
+        if statement.startswith("INSERT INTO records ")
+    ]
+    assert len(record_upserts) == 1
+    assert store.load() == {"history": history, "generation": 1}
+
+
 def test_synchronous_contention_keeps_existing_callback_wait_budget(tmp_path: Path) -> None:
     """SC88U-003: foreground persistence cannot wait out a stalled worker.
 
@@ -159,6 +189,7 @@ def test_permanent_external_contention_is_bounded_and_preserves_commit(tmp_path:
         assert all(0 < timeout <= 50 for timeout in timeouts)
         result = writer.drain("current")
         assert (result.owner, result.revision, result.error) == ("current", 9, "SQLITE_BUSY")
+        assert result.storage_operation == "begin"
         assert store.load() == {"generation": 0}
     assert store.load() == {"generation": 0}
 
@@ -260,6 +291,7 @@ def test_busy_retry_fences_obsolete_unsent_attempts(change: str) -> None:
     assert attempts == [{"generation": 1}, {"generation": 2}]
     assert (result.revision, result.error) == (2, None)
     assert result.superseded_error == (None if change == "new_owner" else "SQLITE_BUSY")
+    assert result.superseded_storage_operation == (None if change == "new_owner" else "fixture")
 
 
 @pytest.mark.parametrize("message", ["database or disk is full", "attempt to write a readonly database"])
@@ -381,7 +413,9 @@ def test_retained_writer_classifies_errors_after_storage_module_reload() -> None
             assert result.error is None, result
             assert len(attempts) == 2, attempts
         """)
-    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    # Use the repository's Hass stub in a portable subprocess, as in pytest.
+    tests_dir = Path(__file__).resolve().parent
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (tests_dir, tests_dir.parent))))
     # Bound a deadlocked child without treating loaded-host interpreter startup
     # as a product deadline; the child's write/receipt assertions stay unchanged.
     result = subprocess.run([sys.executable, "-B", "-c", script], env=env, capture_output=True, text=True, timeout=30)

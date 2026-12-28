@@ -47,6 +47,7 @@ class SqliteStateError(OSError):
     """Expose a SQLite result family while retaining the storage error contract."""
 
     def __init__(self, operation: str, error: sqlite3.Error) -> None:
+        self.operation = operation
         code = getattr(error, "sqlite_errorcode", None)
         if code is not None:
             self.sqlite_errorname: str = _SQLITE_STORAGE_CODES.get(
@@ -195,8 +196,11 @@ class SqliteStateDatabase:
         @relation(SWR-NOT-017, scope=function, role=Implementation)
         """
         with self._mutation_access(connection):
-            with connection:
+            try:
                 connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.Error as exc:
+                raise SqliteStateError("begin", exc) from exc
+            with connection:
                 yield
 
     @contextmanager
@@ -466,19 +470,24 @@ class SqliteStateStore:
     def _write(
         self, connection: sqlite3.Connection, sections: dict[str, _EncodedSection]
     ) -> None:
-        existing = {
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sections WHERE store=?", (self.name,)
-            )
-        }
+        # Compare against the committed rows inside the same write transaction.
+        # Large histories must not submit an UPSERT for every unchanged record
+        # while other namespaces wait for the shared writer.
+        existing = self._stored_sections(connection)
         for section, encoded in sections.items():
-            connection.execute(
-                "INSERT INTO sections VALUES (?,?,?,?) ON CONFLICT(store,name) DO UPDATE "
-                "SET kind=excluded.kind,value=excluded.value "
-                "WHERE kind!=excluded.kind OR value IS NOT excluded.value",
-                (self.name, section, encoded.kind, encoded.scalar),
-            )
+            previous = existing.get(section)
+            if previous == encoded:
+                continue
+            if previous is None or (
+                previous.kind != encoded.kind or previous.scalar != encoded.scalar
+            ):
+                connection.execute(
+                    "INSERT INTO sections VALUES (?,?,?,?) ON CONFLICT(store,name) DO UPDATE "
+                    "SET kind=excluded.kind,value=excluded.value "
+                    "WHERE kind!=excluded.kind OR value IS NOT excluded.value",
+                    (self.name, section, encoded.kind, encoded.scalar),
+                )
+            old_records = previous.records if previous is not None else {}
             connection.executemany(
                 "INSERT INTO records VALUES (?,?,?,?,?) "
                 "ON CONFLICT(store,section,record_key) DO UPDATE "
@@ -487,20 +496,14 @@ class SqliteStateStore:
                 (
                     (self.name, section, key, position, value)
                     for key, (position, value) in encoded.records.items()
+                    if old_records.get(key) != (position, value)
                 ),
             )
-            old_keys = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT record_key FROM records WHERE store=? AND section=?",
-                    (self.name, section),
-                )
-            }
             connection.executemany(
                 "DELETE FROM records WHERE store=? AND section=? AND record_key=?",
-                [(self.name, section, key) for key in old_keys - encoded.records.keys()],
+                [(self.name, section, key) for key in old_records.keys() - encoded.records.keys()],
             )
         connection.executemany(
             "DELETE FROM sections WHERE store=? AND name=?",
-            [(self.name, section) for section in existing - sections.keys()],
+            [(self.name, section) for section in existing.keys() - sections.keys()],
         )
