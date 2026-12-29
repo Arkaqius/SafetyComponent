@@ -39,6 +39,7 @@ from components.core.fault_state_policy import FaultEvaluation, FaultEvaluationS
 from components.faults_manager.evidence import FaultEvidenceJournal
 if TYPE_CHECKING:
     from components.safetycomponents.external_hazard.assertion_store import AssertionRecord
+    from components.safetycomponents.heating.assertion_store import HeatingAssertion
 
 
 SYSTEM_STATE_BY_FAULT_LEVEL = {
@@ -100,6 +101,8 @@ class FaultManager:
         self._symptom_contexts: dict[str, dict[str, str]] = {}
         self._retained_external_records: dict[str, "AssertionRecord"] = {}
         self._retained_indoor_records: dict[str, Any] = {}
+        self._retained_heating_records: dict[str, HeatingAssertion] = {}
+        self._retained_heating_fault_ids: set[str] = set()
         runtime = getattr(hass, "runtime_id", None)
         self.runtime_id = runtime if isinstance(runtime, str) and runtime else uuid4().hex
         self.projection_failures = 0
@@ -142,7 +145,7 @@ class FaultManager:
     def retained_assertions(self, fault_id: str) -> list[dict[str, Any]]:
         """Expose only unresolved assertions restored from an earlier runtime."""
         details = []
-        for record in (*self._retained_external_records.values(), *self._retained_indoor_records.values()):
+        for record in self._retained_records():
             if record.fault_id != fault_id:
                 continue
             item = record.model_dump(mode="json")
@@ -153,8 +156,38 @@ class FaultManager:
 
     def retained_assertion_counts(self, fault_id: str) -> dict[str, int]:
         """Count every active contribution independently of bounded presentation."""
-        total = sum(record.fault_id == fault_id for record in (*self._retained_external_records.values(), *self._retained_indoor_records.values()))
+        total = sum(record.fault_id == fault_id for record in self._retained_records())
         return {"retained_assertions_total": total, "retained_assertions_omitted": total - len(self.retained_assertions(fault_id))}
+
+    def _retained_records(self) -> tuple[Any, ...]:
+        return (*self._retained_external_records.values(), *self._retained_indoor_records.values(),
+                *self._retained_heating_records.values())
+
+    def restore_heating_assertions(
+        self, records: Mapping[str, "HeatingAssertion"], *, current_keys: set[str], uncertain_faults: set[str]
+    ) -> None:
+        """Restore original heat faults without replaying responses or trusting a replacement."""
+        self._retained_heating_fault_ids.update(record.fault_id for record in records.values())
+        self._retained_heating_fault_ids.update(uncertain_faults)
+        for key, record in records.items():
+            fault = self.faults[record.fault_id]
+            symptom_id = record.symptom_id
+            current = key in current_keys and symptom_id in self.symptoms
+            contributor = symptom_id if current else "RetainedHeating" + hashlib.sha256(key.encode()).hexdigest()
+            self._retained_heating_records[contributor] = record
+            fault.evaluation.bind(contributor)
+            fault.evaluation.mark_unavailable(contributor)
+            fault.evaluation.active = True
+            fault.evaluation.active_contributors.add(contributor)
+            if current:
+                self.symptoms[symptom_id].state = FaultState.SET
+        for fault_id in uncertain_faults:
+            fault = self.faults[fault_id]
+            contributor = f"RetainedUnknown{fault_id}"
+            fault.evaluation.bind(contributor)
+            fault.evaluation.mark_unavailable(contributor)
+            fault.evaluation.active = True
+            fault.evaluation.active_contributors.add(contributor)
 
     def restore_indoor_assertions(self, records: Mapping[str, Any], *, uncertain_faults: set[str]) -> None:
         """Restore exact original indoor contributions without replaying responses."""
@@ -251,7 +284,7 @@ class FaultManager:
             active_contributors=sorted(fault.evaluation.active_contributors)[:64],
             active_contributors_total=len(fault.evaluation.active_contributors),
         )
-        if fault.name in {"ExternalWeatherExposure", "OutdoorAirQualityExposure", "InternalSmokeDetected", "InternalFlammableGasDetected", "InternalCarbonMonoxideDetected", "WaterLeakDetected"}:
+        if fault.name in self._retained_heating_fault_ids or fault.name in {"ExternalWeatherExposure", "OutdoorAirQualityExposure", "InternalSmokeDetected", "InternalFlammableGasDetected", "InternalCarbonMonoxideDetected", "WaterLeakDetected"}:
             payload["retained_assertions"] = self.retained_assertions(fault.name)
             payload.update(self.retained_assertion_counts(fault.name))
             payload["retained_hazard_unknown"] = any(
@@ -437,6 +470,8 @@ class FaultManager:
         # Update symptom registry
         self.symptoms[symptom_id].state = FaultState.SET
         self._retained_indoor_records.pop(symptom_id, None)
+        if not (additional_info or {}).get("restored"):
+            self._retained_heating_records.pop(symptom_id, None)
         if additional_info:
             self._symptom_contexts[symptom_id] = {
                 str(key): str(value) for key, value in additional_info.items()
@@ -467,6 +502,7 @@ class FaultManager:
         # Update symptom registry
         self.symptoms[symptom_id].state = FaultState.CLEARED
         self._retained_indoor_records.pop(symptom_id, None)
+        self._retained_heating_records.pop(symptom_id, None)
         self._symptom_contexts.pop(symptom_id, None)
 
         # Call Related Fault

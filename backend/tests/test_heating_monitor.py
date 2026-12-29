@@ -25,6 +25,7 @@ from components.safetycomponents.heating.schema import (
     HeatingInput,
     HeatingProfile,
 )
+from heating_support import fictional_heating
 
 
 def binding(entity="sensor.any_source", **overrides):
@@ -303,6 +304,34 @@ def build_component(tmp_path, states, *, initial=100, configuration=None):
         )
         monitor.enable_safety_mechanism(symptom.name, SMState.ENABLED)
     return monitor, app, events, clock
+
+
+def test_fictional_equipment_contracts_reach_the_same_heating_decisions(tmp_path):
+    cases = []
+    for alternate in (False, True):
+        path = tmp_path / str(alternate)
+        path.mkdir()
+        fixture = fictional_heating(path / "legacy.json", alternate=alternate)
+        monitor, app, events, clock = build_component(
+            path, fixture.samples, configuration=fixture.config.model_dump()
+        )
+        app.call_service = fixture.actions
+        for _ in range(5):
+            clock[0] = fixture.clock.wall
+            fixture.stamp()
+            monitor._tick()
+            fixture.clock.advance(5)
+        cases.append({
+            event["symptom_id"] for event in events if event["state"] == FaultState.SET
+        })
+        assert all(
+            call.args[0] in {"mqtt/publish", "notify/fixture"}
+            for call in fixture.actions.call_args_list
+        )
+        assert ("Heating_maintenance_Main" in monitor._latches) is (not alternate)
+    assert cases[0] == cases[1] == {
+        "Heating_device_fault_Main", "Heating_no_response_Main",
+    }
 
 
 def test_two_causes_need_positive_recovery_and_restart_preserves_activation(tmp_path):

@@ -212,6 +212,20 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         """Return stable fault groups with explicitly bound symptom contributors."""
         return self._fault_definitions
 
+    def accepts_restored_assertion(self, symptom_id: str, fault_id: str, incident_id: str) -> bool:
+        """Bind only a compatible, active and identity-matched runtime restore."""
+        latch = self._latches.get(symptom_id)
+        return bool(
+            not self._restore_error and latch is not None and latch.active
+            and RULES[self._bindings[symptom_id][1]][1] == fault_id
+            and self._incidents.get(fault_id) == incident_id
+        )
+
+    def finish_startup_assertion_restore(self) -> None:
+        """Leave historical activation to FaultManager and await new observations."""
+        for latch in self._latches.values():
+            latch.restore_pending = False
+
     def init_safety_mechanism(self, sm_name: str, name: str, parameters: dict) -> bool:
         """Register a predicate callback without actuator or source listeners."""
         if name not in self._bindings or sm_name != RULES[self._bindings[name][1]][0]:

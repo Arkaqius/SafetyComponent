@@ -1,0 +1,13 @@
+{
+  "qualification_schema_version": 1,
+  "diagnostic_schema_version": 2,
+  "cases": [
+    {"id": "diagnostic_only", "admission": "diagnostic", "coverage": "partial", "rule_status": "PASS", "active": false, "observed_age_seconds": null, "remaining_seconds": null, "total": 1, "omitted": 0},
+    {"id": "qualified", "admission": "admitted", "coverage": "qualified", "rule_status": "PASS", "active": false, "observed_age_seconds": 4, "remaining_seconds": null, "total": 1, "omitted": 0},
+    {"id": "partial", "admission": "excluded", "coverage": "partial", "rule_status": "UNEVALUABLE", "active": false, "observed_age_seconds": null, "remaining_seconds": null, "total": 1, "omitted": 0},
+    {"id": "invalid", "admission": "invalid", "coverage": "unavailable", "rule_status": "UNEVALUABLE", "active": false, "observed_age_seconds": null, "remaining_seconds": null, "total": 1, "omitted": 0},
+    {"id": "pending", "admission": "admitted", "coverage": "qualified", "rule_status": "PENDING_FAILURE", "active": false, "observed_age_seconds": 0, "remaining_seconds": 5, "total": 1, "omitted": 0},
+    {"id": "retained", "admission": "retained", "coverage": "unavailable", "rule_status": "UNEVALUABLE", "active": true, "observed_age_seconds": null, "remaining_seconds": null, "total": 1, "omitted": 0},
+    {"id": "retained_truncated", "admission": "retained", "coverage": "partial", "rule_status": "UNEVALUABLE", "active": true, "observed_age_seconds": null, "remaining_seconds": null, "total": 33, "omitted": 1}
+  ]
+}

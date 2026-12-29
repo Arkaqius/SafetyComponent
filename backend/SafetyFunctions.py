@@ -86,6 +86,15 @@ from components.safetycomponents.external_hazard.assertion_store import (
     AssertionRecord,
     RealAssertionStore,
 )
+from components.safetycomponents.heating.assertion_store import (
+    HeatingAssertion,
+    load_heating_assertions,
+)
+from components.safetycomponents.heating.engine import RULES as HEATING_RULES
+from components.safetycomponents.heating.heating_system_monitor_component import (
+    HeatingSystemMonitorComponent,
+)
+from components.safetycomponents.heating.schema import HeatingCalibration
 from components.safetycomponents.internal_environmental_hazard.state_store import (
     INDOOR_FAULTS, MAX_BYTES as INDOOR_MAX_BYTES, IndoorStateOwner, InMemoryInternalEnvironmentStateStore, decode_checkpoint, current_launch_id,
 )
@@ -324,6 +333,7 @@ class SafetyFunctions(hass.Hass):
                             )
                         self.fault_dict[fault_name] = fault_config
 
+        self._heating_assertions, heating_uncertain, heating_restore_failed = self._load_heating_assertions(prior_records)
         persistence_stores = {
             "notification_state",
             "recovery_state",
@@ -339,7 +349,7 @@ class SafetyFunctions(hass.Hass):
             self.mqtt_entities.register_sensor("sensor.internal_environment_summary", "Internal environment monitoring",
                 state="active_hazard" if any(item.alarm_active for item in self.indoor_state_owner.records.values()) else "degraded",
                 attributes=self.indoor_state_owner.projection({}, monitoring_enabled=False, localize=self.localizer.text), icon="mdi:home-alert", entity_category="diagnostic")
-        if "HeatingSystemMonitorComponent" in self.sm_modules:
+        if "HeatingSystemMonitorComponent" in self.sm_modules or self._heating_assertions or heating_uncertain or heating_restore_failed:
             persistence_stores.add("heating_monitor_state")
         functional_policy = self.runtime_config["app_config"]["calibration"].get(
             "functional_safety"
@@ -366,6 +376,10 @@ class SafetyFunctions(hass.Hass):
             provider_definitions=self.provider_definitions,
         )
         self.sm_modules[self.self_diagnostics.component_name] = self.self_diagnostics
+        if "heating_monitor_state" in persistence_stores:
+            self.self_diagnostics.record_app_cause(
+                "persistence", heating_restore_failed, detail="heating_monitor_state", operation="assertion_restore"
+            )
         diagnostic_symptoms, _ = self.self_diagnostics.get_symptoms_data(
             self.sm_modules, {}
         )
@@ -560,6 +574,17 @@ class SafetyFunctions(hass.Hass):
         )
         self._restore_external_assertions()
         self._restore_indoor_assertions()
+        heating = self.sm_modules.get("HeatingSystemMonitorComponent")
+        current_heating = {
+            key for key, record in self._heating_assertions.items()
+            if isinstance(heating, HeatingSystemMonitorComponent)
+            and heating.accepts_restored_assertion(record.symptom_id, record.fault_id, record.incident_id)
+        }
+        self.fm.restore_heating_assertions(
+            self._heating_assertions, current_keys=current_heating, uncertain_faults=heating_uncertain
+        )
+        if isinstance(heating, HeatingSystemMonitorComponent):
+            heating.finish_startup_assertion_restore()
         entity_monitor = self.sm_modules.get("EntityMonitorComponent")
         monitor_bindings = (
             entity_monitor.get_degradation_bindings()
@@ -657,7 +682,8 @@ class SafetyFunctions(hass.Hass):
             restore_excluded_symptoms=frozenset(self._external_assertions) | frozenset(
                 key for key, symptom in self.symptoms.items()
                 if symptom.sm_name in {"sm_ext_weather_exposure", "sm_ext_outdoor_air_quality_exposure"}
-            ),
+                or isinstance(symptom.module, HeatingSystemMonitorComponent)
+            ) | frozenset(record.symptom_id for record in self._heating_assertions.values()),
             state_store=recovery_state_store,
             degradation=self.degradation,
             diagnostics_observer=self.self_diagnostics.record_app_cause,
@@ -1399,6 +1425,39 @@ class SafetyFunctions(hass.Hass):
         self.self_diagnostics.record_app_cause("persistence", owner.persistence_error is not None,
             detail="internal_environment_state", operation="load")
 
+    def _load_heating_assertions(
+        self, prior_records: Mapping[str, Any]
+    ) -> tuple[dict[str, HeatingAssertion], set[str], bool]:
+        """Register trusted fault identities before the first fault publication."""
+        heating = self.safety_components_cfg.get("HeatingSystemMonitorComponent", {})
+        calibration = self.runtime_config["app_config"]["calibration"]
+        state_file = heating.get("state_file") or calibration.get("heating_system_monitor", {}).get("state_file")
+        records: dict[str, HeatingAssertion] = {}
+        uncertain: set[str] = set()
+        failed = False
+        checkpoint = None
+        try:
+            checkpoint = load_heating_assertions(self.state_database, state_file or HeatingCalibration().state_file)
+            if checkpoint is not None:
+                records = checkpoint.records
+        except (OSError, ValueError, TypeError) as exc:
+            failed = True
+            self.log(f"Unable to load heating assertions: {type(exc).__name__}", level="ERROR")
+        faults_with_records = {record.fault_id for record in records.values()}
+        for rule, (_, fault_id, level) in HEATING_RULES.items():
+            diagnostic = rule in {"R01", "R12", "R13"}
+            prior = prior_records.get(fault_id)
+            if checkpoint is None and not diagnostic and isinstance(prior, dict) and prior.get("active") is True:
+                uncertain.add(fault_id)
+            if fault_id in faults_with_records or fault_id in uncertain:
+                self.fault_dict.setdefault(fault_id, {
+                    "name": self.localizer.text(f"heating.fault.{fault_id}"),
+                    "level": level,
+                    "category": "D" if diagnostic else "H",
+                    "related_sms": [],
+                })
+        return records, uncertain, failed or bool(uncertain)
+
     def _restore_external_assertions(self) -> None:
         """Restore retained real danger before any initial fault state publication."""
         self._external_assertions: dict[str, AssertionRecord] = {}
@@ -1441,6 +1500,13 @@ class SafetyFunctions(hass.Hass):
             snapshot["retained_external_assertion_count"] = len(records)
             snapshot["retained_external_assertions"] = records[:32]
             snapshot["retained_hazard_unknown"] = unknown
+        heating_faults = {record.fault_id for record in self._heating_assertions.values()}
+        heating_count = sum(fault_manager.retained_assertion_counts(fault_id)["retained_assertions_total"]
+                            for fault_id in heating_faults)
+        if heating_count:
+            if snapshot["state"] in {"FULL", "PARTIAL"}:
+                snapshot["state"] = "UNKNOWN"
+            snapshot["retained_heating_assertion_count"] = heating_count
         return snapshot
 
     def _checkpoint_external_assertion(

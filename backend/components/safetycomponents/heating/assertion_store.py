@@ -1,0 +1,280 @@
+"""Bound durable heating assertions independently of configured mechanisms."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated, Any, Literal, Mapping
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from components.core.sqlite_state_store import SqliteStateDatabase
+
+from .engine import RULES
+from .schema import RuleKey
+from .state import fingerprint
+
+NAMESPACE = "heating_assertions"
+MAX_ASSERTIONS = 4096
+MAX_CHECKPOINT_BYTES = 1_048_576
+ScopeKey = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]*$", max_length=128)]
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+ShortText = Annotated[str, Field(max_length=128)]
+
+
+class HeatingAssertion(BaseModel):
+    """Keep the identity, timing debt and bounded cause of one heating assertion."""
+
+    model_config = ConfigDict(
+        strict=True, frozen=True, extra="forbid", allow_inf_nan=False
+    )
+
+    symptom_id: str = Field(max_length=300)
+    fault_id: str = Field(max_length=128)
+    rule: RuleKey
+    installation: ScopeKey
+    room: ScopeKey | None = None
+    incident_id: str = Field(min_length=36, max_length=36)
+    binding_fingerprint: Digest | None = None
+    status: Literal["current", "retained", "unverified"]
+    onset_utc: float | None = Field(default=None, ge=0)
+    elapsed_seconds: float | None = Field(default=None, ge=0)
+    cause: ShortText | None = None
+    recovery_reference: float | ShortText | None = None
+
+    @model_validator(mode="after")
+    def _identity(self) -> HeatingAssertion:
+        mechanism, fault_id, _ = RULES[self.rule]
+        expected = f"Heating_{mechanism.removeprefix('sm_hsm_')}_{self.installation}"
+        if self.room is not None:
+            if self.rule not in {"R03", "R09"}:
+                raise ValueError("Heating assertion rule does not have a room identity")
+            expected += f"_{self.room}"
+        if self.symptom_id != expected or self.fault_id != fault_id:
+            raise ValueError(
+                "Heating assertion identity disagrees with trusted rule scope"
+            )
+        if str(UUID(self.incident_id)) != self.incident_id:
+            raise ValueError("Expected a canonical heating incident UUID")
+        if self.status == "current" and self.binding_fingerprint is None:
+            raise ValueError("Current heating assertions require a known binding")
+        return self
+
+    @property
+    def key(self) -> str:
+        """Distinguish retained evidence from a replacement with the same symptom ID."""
+        return f"{self.symptom_id}:{self.incident_id}:{self.binding_fingerprint or 'unknown'}"
+
+    @property
+    def level(self) -> int:
+        """Use the trusted severity of the rule that produced the assertion."""
+        return RULES[self.rule][2]
+
+
+class HeatingAssertionCheckpoint(BaseModel):
+    """A complete generation of unresolved heating assertions."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    schema_version: Literal[1] = 1
+    generation: int = Field(ge=0)
+    records: dict[str, HeatingAssertion] = Field(
+        default_factory=dict, max_length=MAX_ASSERTIONS
+    )
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _version(cls, value: Any) -> Any:
+        if type(value) is not int:
+            raise ValueError("Heating assertion schema version must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def _record_keys(self) -> HeatingAssertionCheckpoint:
+        if any(key != record.key for key, record in self.records.items()):
+            raise ValueError("Heating assertion record key disagrees with its identity")
+        return self
+
+    def encode(self) -> str:
+        """Serialize complete finite UTF-8 data within the exact storage byte bound."""
+        data = self.model_dump(mode="json", exclude_none=True)
+        payload = json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        if len(payload.encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+            raise ValueError("Heating assertion checkpoint exceeds its byte bound")
+        return payload
+
+
+class HeatingAssertionStore:
+    """Read and atomically replace a complete heating ledger in SQLite."""
+
+    def __init__(self, database: SqliteStateDatabase) -> None:
+        self.storage = database.record_store(NAMESPACE, max_bytes=MAX_CHECKPOINT_BYTES)
+
+    def load(self) -> HeatingAssertionCheckpoint | None:
+        """Return validated committed state or the absence of an initialized ledger."""
+        payload = self.storage.load()
+        if not payload:
+            return None
+        self._check_bytes(payload)
+        return HeatingAssertionCheckpoint.model_validate(payload)
+
+    def save(self, checkpoint: HeatingAssertionCheckpoint) -> None:
+        """Validate complete state before replacing the previous durable generation."""
+        payload = json.loads(checkpoint.encode())
+        HeatingAssertionCheckpoint.model_validate(payload)
+        self.storage.save(payload)
+
+    @staticmethod
+    def _check_bytes(payload: Mapping[str, Any]) -> None:
+        size = len(
+            json.dumps(
+                dict(payload), ensure_ascii=False, allow_nan=False, sort_keys=True
+            ).encode("utf-8")
+        )
+        if size > MAX_CHECKPOINT_BYTES:
+            raise ValueError("Heating assertion checkpoint exceeds its byte bound")
+
+
+def _legacy_identity(symptom_id: str) -> tuple[str, str, str | None]:
+    for rule, (mechanism, _, _) in RULES.items():
+        prefix = f"Heating_{mechanism.removeprefix('sm_hsm_')}_"
+        if symptom_id.startswith(prefix):
+            installation, _, room = symptom_id[len(prefix) :].partition("_")
+            return rule, installation, room or None
+    raise ValueError("Unknown legacy heating assertion rule")
+
+
+def legacy_assertions(snapshot: dict[str, Any]) -> HeatingAssertionCheckpoint:
+    """Read unresolved v1/v2 identities without reviving historical recovery samples."""
+    if not snapshot:
+        return HeatingAssertionCheckpoint(generation=0)
+    version = snapshot.get("version")
+    latches = snapshot.get("latches")
+    incidents = snapshot.get("incidents")
+    if (
+        type(version) is not int
+        or version not in {1, 2}
+        or not isinstance(latches, dict)
+        or not isinstance(incidents, dict)
+    ):
+        raise ValueError("Invalid legacy heating checkpoint")
+    if len(latches) > MAX_ASSERTIONS:
+        raise ValueError("Legacy heating checkpoint exceeds its record bound")
+    contract_fingerprint = None
+    engines: dict[str, Any] = {}
+    owners: dict[str, Any] = {}
+    contract: dict[str, Any] = {}
+    if version == 2:
+        raw_contract = snapshot.get("contract")
+        raw_engines = snapshot.get("engines")
+        raw_owners = snapshot.get("incident_owners")
+        if (
+            not isinstance(raw_contract, dict)
+            or snapshot.get("fingerprint") != fingerprint(raw_contract)
+            or not isinstance(raw_engines, dict)
+            or not isinstance(raw_owners, dict)
+            or set(raw_owners) != set(incidents)
+        ):
+            raise ValueError("Invalid legacy heating contract or incident owners")
+        contract, engines, owners = raw_contract, raw_engines, raw_owners
+        contract_fingerprint = snapshot["fingerprint"]
+
+    records: dict[str, HeatingAssertion] = {}
+    pending_owners = {
+        owner: fault for fault, owner in owners.items() if isinstance(owner, str)
+    }
+    if len(pending_owners) != len(owners) or set(pending_owners) - latches.keys():
+        raise ValueError("Missing legacy heating incident owner")
+    for symptom_id, value in latches.items():
+        if (
+            not isinstance(symptom_id, str)
+            or not isinstance(value, dict)
+            or type(value.get("active")) is not bool
+        ):
+            raise ValueError("Invalid legacy heating latch")
+        owner_fault = pending_owners.get(symptom_id)
+        if not value["active"] and owner_fault is None:
+            continue
+        rule, installation, room = _legacy_identity(symptom_id)
+        fault_id = RULES[rule][1]
+        if owner_fault is not None and owner_fault != fault_id:
+            raise ValueError("Legacy heating owner disagrees with trusted rule scope")
+        if version == 2:
+            systems, profiles = contract.get("systems"), contract.get("profiles")
+            binding = systems.get(installation) if isinstance(systems, dict) else None
+            if not isinstance(binding, dict):
+                raise ValueError(
+                    "Legacy heating assertion has no original installation"
+                )
+            rooms = binding.get("rooms", {})
+            profile_key = binding.get("profile")
+            profile = (
+                profiles.get(profile_key)
+                if isinstance(profiles, dict) and isinstance(profile_key, str)
+                else None
+            )
+            rules = profile.get("enabled_rules") if isinstance(profile, dict) else None
+            if (
+                not isinstance(rules, list)
+                or rule not in rules
+                or (
+                    room is not None
+                    and (not isinstance(rooms, dict) or room not in rooms)
+                )
+            ):
+                raise ValueError(
+                    "Legacy heating assertion is outside its original contract"
+                )
+        engine = engines.get(installation, {})
+        episodes = engine.get("episodes", {}) if isinstance(engine, dict) else {}
+        episode = episodes.get(symptom_id, {}) if isinstance(episodes, dict) else {}
+        if not isinstance(episode, dict):
+            raise ValueError("Invalid legacy heating need episode")
+        record = HeatingAssertion.model_validate(
+            {
+                "symptom_id": symptom_id,
+                "fault_id": fault_id,
+                "rule": rule,
+                "installation": installation,
+                "room": room,
+                "incident_id": incidents.get(fault_id),
+                "status": "retained" if contract_fingerprint else "unverified",
+                "binding_fingerprint": contract_fingerprint,
+                "onset_utc": episode.get("onset_utc"),
+                "elapsed_seconds": episode.get("elapsed_seconds"),
+                "recovery_reference": episode.get("reference_target"),
+            }
+        )
+        records[record.key] = record
+    if set(incidents) != {item.fault_id for item in records.values()}:
+        raise ValueError("Legacy heating incident has no trusted assertion")
+    checkpoint = HeatingAssertionCheckpoint(generation=0, records=records)
+    checkpoint.encode()
+    return checkpoint
+
+
+def load_heating_assertions(
+    database: SqliteStateDatabase, legacy_path: str | Path
+) -> HeatingAssertionCheckpoint | None:
+    """Use a committed ledger in preference to older runtime state, even when empty."""
+    with database.connect() as connection:
+        stores = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM stores WHERE name IN (?, ?)",
+                (NAMESPACE, "heating_monitor_state"),
+            )
+        }
+    if NAMESPACE in stores:
+        checkpoint = HeatingAssertionStore(database).load()
+        if checkpoint is None:
+            raise ValueError("Initialized heating assertion ledger is empty or missing")
+        return checkpoint
+    if "heating_monitor_state" not in stores and not Path(legacy_path).exists():
+        return None
+    legacy = database.store(
+        "heating_monitor_state", legacy_path, max_bytes=MAX_CHECKPOINT_BYTES
+    )
+    snapshot = legacy.load()
+    return legacy_assertions(snapshot) if snapshot else None
