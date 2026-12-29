@@ -15,6 +15,7 @@ ALLOWED_CONTEXT = frozenset({
     "openings", "doors", "failed_check", "observed_value", "threshold", "unit",
     "temperature", "temperature_rate", "forecast", "affected_subjects", "friendly_name",
     "incident_id", "installation_key", "rule_key", "room_key", "phase", "confidence", "profile_version",
+    "heating_recovery_evidence",
     "evidence_kind", "providers", "capability", "source_time", "valid_to", "freshness",
     "freshness_age", "source_reference", "severity", "confirmation", "stations",
     "response_deadline_monotonic", "response_elapsed_seconds", "dispatch_delay_seconds", "dispatch_overrun",

@@ -107,6 +107,8 @@ nie włącza żadnej nowej reguły automatycznie. Poprawny odczyt lub brak aktyw
 potwierdza dostarczania ciepła ani bezpiecznej temperatury kotła.
 Mapowanie dowolnych urządzeń opisuje
 [konfiguracja wejść ogrzewania](CONFIGURATION.md#wejścia-monitoringu-ogrzewania).
+Sposób odczytania stanu, zachowanych alarmów i historii powiadomień opisuje
+[instrukcja monitoringu ogrzewania](HEATING.md).
 
 ## Zdrowie systemu
 

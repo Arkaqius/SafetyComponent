@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getHeatingSystems } from './heating.js';
-import { type EntityMap } from './safety.js';
+import { getHeatingSystems, getRetainedHeatingEvidence } from './heating.js';
+import { getFaults, type EntityMap } from './safety.js';
 
 function fixture(state = 'degraded'): EntityMap {
   return {
+    'sensor.safety_coverage_state': {
+      entity_id: 'sensor.safety_coverage_state',
+      state: 'PARTIAL',
+      attributes: { runtime_id: 'fixture' },
+    },
     'sensor.heating_system_main': {
       entity_id: 'sensor.heating_system_main',
       state,
       attributes: {
+        schema_version: 2,
+        runtime_id: 'fixture',
         friendly_name: 'Kotłownia',
         phase_label: 'Podgrzewanie CWU',
+        coverage: 'partial',
         coverage_label: 'Częściowe pokrycie',
         inputs: [
           {
@@ -55,4 +63,41 @@ test('missing heating and malformed attributes never imply a healthy installatio
   const entities = fixture();
   entities['sensor.heating_system_main'].attributes = {};
   assert.equal(getHeatingSystems(entities)[0].available, false);
+});
+
+test('a different boot invalidates current readings without hiding an active fault', () => {
+  const entities = fixture();
+  entities['sensor.external_source_selection'] = {
+    entity_id: 'sensor.external_source_selection',
+    state: 'unknown',
+    attributes: { runtime_id: 'new-boot' },
+  } as EntityMap[string];
+  const view = getHeatingSystems(entities)[0];
+  assert.equal(view.available, false);
+  assert.equal(view.rules[0].active, true);
+});
+
+test('removed-system danger survives on its fault projection without a current heating card', () => {
+  const incident = '00112233-4455-6677-8899-aabbccddeeff';
+  const entities: EntityMap = {
+    'sensor.safety_coverage_state': { state: 'UNKNOWN', attributes: { runtime_id: 'current' } },
+    'sensor.fault_heatingnoresponse': {
+      state: 'UNEVALUABLE',
+      attributes: {
+        fault_id: 'HeatingNoResponse',
+        runtime_id: 'current',
+        active: true,
+        category: 'H',
+        retained_assertions: [
+          { fault_id: 'HeatingNoResponse', incident_id: incident, installation: 'Removed', room: 'Study' },
+          { fault_id: 'HeatingNoResponse', incident_id: '<malformed>', installation: 'Removed' },
+        ],
+      },
+    },
+  };
+  assert.equal(getHeatingSystems(entities).length, 0);
+  assert.equal(getFaults(entities)[0].active, true);
+  assert.equal(getFaults(entities)[0].retainedHeating?.length, 1);
+  assert.equal(getRetainedHeatingEvidence(entities, true).incidents[0].incidentId, incident);
+  assert.equal(getRetainedHeatingEvidence(entities, false).incidents[0].cached, true);
 });

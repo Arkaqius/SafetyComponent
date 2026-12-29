@@ -14,7 +14,7 @@ from typing import Any
 from . import sqlite_state_store
 
 MAX_SNAPSHOT_BYTES = 1024 * 1024
-_NAMESPACES = frozenset({"notification_state", "recovery_state", "internal_environment_state"})
+_NAMESPACES = frozenset({"notification_state", "recovery_state", "internal_environment_state", "heating_monitor_state"})
 _BUSY_RETRY_DELAYS = (0.01, 0.02, 0.04)
 
 
@@ -207,7 +207,7 @@ class SnapshotWriter:
 
 
 def process_snapshot_writer(namespace: str) -> SnapshotWriter:
-    """Reuse at most three independent workers across application/module reloads."""
+    """Reuse one independent worker per allowed namespace across app reloads."""
     if namespace not in _NAMESPACES:
         raise ValueError("Unknown snapshot namespace")
     lock = builtins.__dict__.setdefault("_safety_snapshot_lock_v1", RLock())

@@ -16,10 +16,17 @@ interface NotificationHistoryProps {
   total: number;
   status: NotificationHistoryStatus;
   onRefresh: () => void;
+  initialResult?: string;
 }
 
-export default function NotificationHistory({ entries, total, status, onRefresh }: NotificationHistoryProps) {
-  const [result, setResult] = useState('accepted_by_home_assistant');
+export default function NotificationHistory({
+  entries,
+  total,
+  status,
+  onRefresh,
+  initialResult = 'accepted_by_home_assistant',
+}: NotificationHistoryProps) {
+  const [result, setResult] = useState(initialResult);
   const [state, setState] = useState('all');
   const visible = filterNotificationHistory(entries, result, state);
 

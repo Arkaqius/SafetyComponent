@@ -68,6 +68,7 @@ def main() -> None:
         parser.error("--output-dir must be separate from the repository root")
     sources = sorted((DOCS / "sys").glob("*.sdoc"))
     sources.extend(sorted((DOCS / "features").glob("* - Architecture.sdoc")))
+    sources.extend(sorted((DOCS / "features").glob("* - Review.sdoc")))
     subprocess.run(
         [
             sys.executable, "-c", "from strictdoc.cli.main import main; raise SystemExit(main())",

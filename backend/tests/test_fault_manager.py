@@ -232,7 +232,7 @@ def test_system_state_uses_readable_code_for_most_severe_fault(fault_manager):
     fault_manager.mqtt_entities.publish_sensor_state.assert_called_with(
         "sensor.safetysystem_state",
         "emergency",
-        attributes={"fault_count": 2, "highest_fault_level": 1},
+        attributes={"runtime_id": fault_manager.runtime_id, "fault_count": 2, "highest_fault_level": 1},
     )
 
 
@@ -242,7 +242,7 @@ def test_system_state_reports_no_faults_without_active_faults(fault_manager):
     fault_manager.mqtt_entities.publish_sensor_state.assert_called_with(
         "sensor.safetysystem_state",
         "no_faults",
-        attributes={"fault_count": 0, "highest_fault_level": 0},
+        attributes={"runtime_id": fault_manager.runtime_id, "fault_count": 0, "highest_fault_level": 0},
     )
 
 @pytest.mark.parametrize("alarm_level,expected_state", [(None, "no_faults"), (3, "warning"), (2, "hazard"), (1, "emergency")])
@@ -260,7 +260,11 @@ def test_information_stays_active_without_degrading_or_masking_system_state(
     assert notice.evaluation.active
     fault_manager.mqtt_entities.publish_sensor_state.assert_called_with(
         "sensor.safetysystem_state", expected_state,
-        attributes={"fault_count": len(fault_manager.faults), "highest_fault_level": alarm_level or 0},
+        attributes={
+            "runtime_id": fault_manager.runtime_id,
+            "fault_count": len(fault_manager.faults),
+            "highest_fault_level": alarm_level or 0,
+        },
     )
 
 
@@ -321,6 +325,7 @@ def test_set_fault(fault_manager, mocked_hass_app, fault):
         attributes={
             "Location": "Kitchen, Office",
             "fault_id": "RiskyTemperature",
+            "runtime_id": fault_manager.runtime_id,
             "notification_tag": "mocked_fault_tag",
             "level": "level_2",
             "category": "H",
@@ -367,6 +372,7 @@ def test_clear_fault(fault_manager, mocked_hass_app, fault):
         attributes={
             "Location": "", "active": False, "shadowed_by": [], "latched": False,
             "fault_id": "RiskyTemperature",
+            "runtime_id": fault_manager.runtime_id,
             "level": "level_2", "category": "H",
             "contributors": ["RiskyTemperatureOffice"], "active_contributors": [],
             "contributors_total": 1, "active_contributors_total": 0,
@@ -449,6 +455,7 @@ def test_fault_manager_multiple_symptoms(fault_manager, mocked_hass_app, fault):
         attributes={
             "Location": "Living Room, Office",
             "fault_id": "RiskyTemperature",
+            "runtime_id": fault_manager.runtime_id,
             "notification_tag": "mocked_fault_tag",
             "level": "level_2",
             "category": "H",
@@ -484,6 +491,7 @@ def test_fault_manager_multiple_symptoms(fault_manager, mocked_hass_app, fault):
         attributes={
             "Location": "Living Room, Kitchen",
             "fault_id": "RiskyTemperature",
+            "runtime_id": fault_manager.runtime_id,
             "notification_tag": "mocked_fault_tag",
             "level": "level_2",
             "category": "H",
@@ -526,6 +534,7 @@ def test_fault_manager_multiple_symptoms(fault_manager, mocked_hass_app, fault):
             "level": "level_2", "category": "H",
             "contributors": ["RiskyTemperatureKitchen", "RiskyTemperatureOffice"],
             "fault_id": "RiskyTemperature",
+            "runtime_id": fault_manager.runtime_id,
             "active_contributors": [],
             "contributors_total": 2,
             "active_contributors_total": 0,

@@ -46,6 +46,24 @@ def test_set_and_healed_are_distinct_timestamped_records_surviving_restart(
     assert restored.active_notification == {}
 
 
+def test_heating_history_keeps_incident_identity_after_restart(tmp_path: Path) -> None:
+    store = JsonNotificationStateStore(str(tmp_path / "state.json"))
+    incident_id = "fe11b882-032e-4d81-877d-ae3daf966454"
+    manager = make_manager(state_store=store)
+    manager.notify(
+        "HeatingNoResponse", 3, FaultState.SET, {"incident_id": incident_id}, "heat"
+    )
+    manager.notify("HeatingNoResponse", 3, FaultState.CLEARED, None, "heat")
+    manager.notify(
+        "Temperature", 2, FaultState.SET, {"incident_id": incident_id}, "other"
+    )
+
+    active, healed, other = make_manager(state_store=store).notification_history
+    assert active["heating_incident_id"] == healed["heating_incident_id"] == incident_id
+    assert active["fault_state"] == "SET" and healed["fault_state"] == "CLEARED"
+    assert "heating_incident_id" not in other
+
+
 def test_partial_failure_and_retry_record_only_actual_target_attempts() -> None:
     clock = Mock(return_value=1000.0)
     manager = make_manager(
