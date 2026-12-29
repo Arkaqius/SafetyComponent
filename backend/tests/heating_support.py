@@ -52,6 +52,15 @@ class ControlledHeatingExecutor:
             future.set_exception(error)
 
 
+class ImmediateHeatingExecutor(ControlledHeatingExecutor):
+    """Complete checkpoint work deterministically in application startup fixtures."""
+
+    def submit(self, job: Callable[..., Any], *args: Any) -> Future[Any]:
+        future = super().submit(job, *args)
+        self.finish()
+        return future
+
+
 @dataclass
 class FaultingHeatingStore:
     """Inject storage errors around a temporary real SQLite namespace."""

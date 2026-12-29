@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from components.core.localization import Localizer
 from components.core.entity_names import friendly_entity_name
+from components.core.snapshot_writer import SnapshotWriter
 from components.core.sqlite_state_store import SqliteStateDatabase
 from components.core.types_common import FaultState, OutcomeKind, RecoveryAction, SMState, Symptom
 from components.recovery_manager.manual_actions import manual_action
@@ -24,6 +25,7 @@ from components.safetycomponents.core.safety_component import (
 )
 from components.safetycomponents.core.safety_mechanism import SafetyMechanism
 
+from .assertion_store import ClearReceipt, HeatingCheckpointWriter
 from .engine import RULES, HeatingResult, observed_phase, supervise_inputs
 from .inputs import HeatingInputReader, HeatingObservation
 from .rules import HeatingRuleEngine
@@ -62,6 +64,9 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self._incident_owners: dict[str, str] = {}
         self._sensor_ids: dict[str, str] = {}
         self._store: Any = None
+        self._state_writer: SnapshotWriter | None = None
+        self._checkpoint_writer: HeatingCheckpointWriter | None = None
+        self._clear_receipts: dict[str, ClearReceipt] = {}
         self._fingerprint = ""
         self._semantic_config: dict[str, Any] = {}
         self._engines: dict[str, HeatingRuleEngine] = {}
@@ -133,6 +138,7 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self._store = database.store(
             "heating_monitor_state", self._config.state_file, max_bytes=1048576
         )
+        self._open_state_writer()
         symptoms: dict[str, Symptom] = {}
         recoveries: dict[str, RecoveryAction] = {}
         for key, system in self._config.systems.items():
@@ -212,6 +218,18 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         """Return stable fault groups with explicitly bound symptom contributors."""
         return self._fault_definitions
 
+    def configure_state_writer(self, writer: SnapshotWriter) -> None:
+        """Use the application-owned worker for runtime checkpoint commits."""
+        self._state_writer = writer
+        if self._store is not None:
+            self._open_state_writer()
+
+    def _open_state_writer(self) -> None:
+        if self._state_writer is not None:
+            self._checkpoint_writer = HeatingCheckpointWriter(self._state_writer, self._store.save)
+            if not self._checkpoint_writer.wait_for_prior_owner(2):
+                self._restore_error = "previous_heating_checkpoint_pending"
+
     def accepts_restored_assertion(self, symptom_id: str, fault_id: str, incident_id: str) -> bool:
         """Bind only a compatible, active and identity-matched runtime restore."""
         latch = self._latches.get(symptom_id)
@@ -283,6 +301,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
     @evaluation_entry
     def _tick(self, **_: Any) -> None:
         """Commit one coherent evaluation before publishing aggregate transitions."""
+        writer = self._checkpoint_writer
+        if writer is not None:
+            writer.observe(self._monotonic(), self._config.evaluation_interval_seconds)
+            self._report_save_error(writer.error)
         previous = {name: replace(latch) for name, latch in self._latches.items()}
         incidents, owners = dict(self._incidents), dict(self._incident_owners)
         self._queued_publications = []
@@ -299,8 +321,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             raise
         finally:
             self._sampling = False
+        if writer is not None:
+            self._hold_uncommitted_clears(previous, writer)
         self._persist()
-        if self._save_error:
+        if writer is None and self._save_error:
             for name, latch in self._latches.items():
                 if previous[name].active and not latch.active:
                     latch.active = True
@@ -316,7 +340,7 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             for name, active, extra in sorted(
                 self._queued_publications, key=lambda item: not item[1]
             ):
-                if active or not self._save_error:
+                if active or writer is not None or not self._save_error:
                     self._publish(name, active, extra)
         finally:
             self._flushing_publications = False
@@ -359,6 +383,33 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self.record_evaluation(
             success=not bool(self._restore_error or self._save_error)
         )
+
+    def _hold_uncommitted_clears(
+        self, previous: dict[str, HeatingLatch], writer: HeatingCheckpointWriter
+    ) -> None:
+        """Require both a matching durable receipt and fresh qualified recovery."""
+        requests: dict[str, ClearReceipt] = {}
+        now = self._monotonic()
+        for name, latch in self._latches.items():
+            old = previous[name]
+            if not old.active or latch.active:
+                continue
+            incident = self._incidents.get(RULES[self._bindings[name][1]][1], "")
+            receipt = self._clear_receipts.get(name)
+            if receipt is None or receipt[0] != incident:
+                receipt = (incident, uuid4().hex)
+            if incident and not self._restore_error and writer.acknowledges(name, receipt):
+                continue
+            requests[name] = receipt
+            latch.active = True
+            latch.status = "PENDING_RECOVERY"
+            latch.pending_kind = "recovery"
+            latch.pending_since = old.pending_since if old.pending_since is not None else now
+            self.event_bus.publish("evaluation_pending", symptom_id=name, violation=False)
+        self._clear_receipts = requests
+        self._queued_publications = [
+            item for item in self._queued_publications if item[1] or item[0] not in requests
+        ]
 
     def _sample_tick(self) -> None:
         now = self._now().timestamp()
@@ -475,7 +526,7 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 )
                 if (
                     rule != "R01"
-                    and (self._restore_error or self._save_error)
+                    and (self._restore_error or (self._checkpoint_writer is None and self._save_error))
                     and not (rule in {"R04", "R10", "R11"} and outcome.violation is True)
                 ):
                     outcome = HeatingResult(None, "storage_unavailable")
@@ -1060,6 +1111,14 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 if key in self._incidents and not self._fault_positively_clear(key)
             },
         }
+        writer = self._checkpoint_writer
+        if writer is not None:
+            # A committed receipt is a preparation for CLEAR. Keep the durable
+            # activation until the owner consumes it with fresh evidence.
+            snapshot["prepared_clears"] = self._clear_receipts.copy()
+            writer.submit(snapshot, self._clear_receipts, self._monotonic())
+            self._report_save_error(writer.error)
+            return
         if snapshot == self._last_snapshot and not self._save_error:
             return
         try:
@@ -1073,6 +1132,14 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             store="heating_monitor_state",
             failed=bool(self._save_error),
             operation="save",
+        )
+
+    def _report_save_error(self, error: str | None) -> None:
+        if error == self._save_error:
+            return
+        self._save_error = error
+        self.event_bus.publish(
+            "app_health_persistence", store="heating_monitor_state", failed=bool(error), operation="save"
         )
 
     def _text(self, key: str) -> str:

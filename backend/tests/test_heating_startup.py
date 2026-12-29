@@ -11,11 +11,16 @@ from components.core.fault_state_policy import FaultEvaluationStatus
 from components.core.functional_safety_diagnostics import (
     JsonFunctionalSafetyDiagnosticsStore,
 )
+from components.core.snapshot_writer import SnapshotWriter
 from components.core.types_common import FaultState
 from components.safetycomponents.heating.heating_system_monitor_component import (
     HeatingSystemMonitorComponent,
 )
-from heating_support import HeatingPublications, fictional_heating
+from heating_support import (
+    HeatingPublications,
+    ImmediateHeatingExecutor,
+    fictional_heating,
+)
 from SafetyFunctions import SafetyFunctions
 
 
@@ -69,6 +74,9 @@ def heating_app(tmp_path, monkeypatch):
     def start(args):
         capture = HeatingPublications()
         app = SafetyFunctions(args=deepcopy(args))
+        app._snapshot_writers = {
+            "heating_monitor_state": SnapshotWriter(ImmediateHeatingExecutor())
+        }
         app.run_in = lambda callback, delay, **kwargs: (callback, delay, kwargs)
         app.get_state = fixture.read
         app.render_template = lambda *_args, **_kwargs: "Fixture"
@@ -181,3 +189,77 @@ def test_heating_startup_keeps_the_original_active_fault(heating_app, change):
             item["incident_id"] == original
             for item in restored.fm.retained_assertions(fault_id)
         )
+
+
+def sample_heating(app, fixture, count=1):
+    monitor = app.sm_modules["HeatingSystemMonitorComponent"]
+    for _ in range(count):
+        fixture.stamp()
+        monitor._tick()
+        fixture.clock.advance(5)
+    return monitor
+
+
+def test_restart_does_not_count_downtime_toward_pending_device_warning(heating_app):
+    fixture, settings, start = heating_app
+    app, _ = start(settings)
+    sample_heating(app, fixture)
+    fault_id = "HeatingDeviceFault"
+    assert (
+        app.fm.faults[fault_id].evaluation.status
+        is FaultEvaluationStatus.PENDING_FAILURE
+    )
+    fixture.clock.advance(600, observed=False)
+
+    restarted, _ = start(settings)
+    sample_heating(restarted, fixture)
+    assert not restarted.fm.faults[fault_id].evaluation.active
+    sample_heating(restarted, fixture)
+    assert restarted.fm.faults[fault_id].evaluation.active
+
+
+def test_restart_preserves_active_device_warning_until_fresh_durable_recovery(
+    heating_app,
+):
+    fixture, settings, start = heating_app
+    app, _ = start(settings)
+    sample_heating(app, fixture, count=3)
+    fault_id = "HeatingDeviceFault"
+    assert app.fm.faults[fault_id].evaluation.active
+    fixture.samples["sensor.gateway_device_status"]["state"] = "ready"
+    sample_heating(app, fixture)
+    fixture.clock.advance(600, observed=False)
+
+    restarted, _ = start(settings)
+    assert (
+        restarted.fm.faults[fault_id].evaluation.status
+        is FaultEvaluationStatus.UNEVALUABLE
+    )
+    sample_heating(restarted, fixture)
+    assert restarted.fm.faults[fault_id].evaluation.active
+    sample_heating(restarted, fixture, count=3)
+    assert restarted.fm.faults[fault_id].evaluation.status is FaultEvaluationStatus.PASS
+
+
+@pytest.mark.parametrize("latches", ["invalid", {}])
+def test_missing_or_corrupt_latches_keep_active_journal_witness(heating_app, latches):
+    fixture, settings, start = heating_app
+    app, _ = start(settings)
+    monitor = sample_heating(app, fixture, count=5)
+    fault_id = "HeatingNoResponse"
+    app.fault_evidence.flush()
+    assert app.fault_evidence.get(fault_id)["active"]
+    # Bypass the component's ordinary checkpoint validation to simulate an
+    # unreadable previous runtime while preserving independent fault evidence.
+    monitor._store.save({"version": 2, "latches": latches})
+    fixture.clock.advance(60, observed=False)
+
+    restarted, _ = start(settings)
+    assert restarted.fm.faults[fault_id].evaluation.active
+    assert (
+        restarted.fm.faults[fault_id].evaluation.status
+        is FaultEvaluationStatus.UNEVALUABLE
+    )
+    assert restarted.mqtt_entities.get_attributes(f"sensor.fault_{fault_id}")[
+        "retained_hazard_unknown"
+    ]

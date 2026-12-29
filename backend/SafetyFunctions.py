@@ -73,6 +73,7 @@ from components.core.localization import LocalizationSettings
 from components.core.lifecycle import CancellationKind, LifecycleScope
 from components.core.mqtt_entity_manager import MqttEntityManager
 from components.core.service_dispatcher import Lane, ResourceSpec, ServiceDispatcher
+from components.core.snapshot_writer import process_snapshot_writer
 from components.core.self_diagnostics import SelfDiagnosticsComponent
 from components.core.sqlite_state_store import SqliteStateDatabase, state_database_path
 from components.core.startup_grace import StartupGrace
@@ -307,6 +308,11 @@ class SafetyFunctions(hass.Hass):
                 self.sm_modules[component_name] = component_instance
                 if component_name == "EntityMonitorComponent":
                     component_instance.state_reader = self.ha_state_reader
+                if isinstance(component_instance, HeatingSystemMonitorComponent):
+                    component_instance.configure_state_writer(
+                        self.__dict__.get("_snapshot_writers", {}).get("heating_monitor_state")
+                        or process_snapshot_writer("heating_monitor_state")
+                    )
 
                 component_cfg = self.safety_components_cfg[component_name]
                 if component_name == "ExternalHazardComponent":

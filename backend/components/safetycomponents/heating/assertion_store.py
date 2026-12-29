@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal, Mapping
-from uuid import UUID
+from typing import Annotated, Any, Callable, Literal, Mapping
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from components.core.snapshot_writer import SnapshotWriter
 from components.core.sqlite_state_store import SqliteStateDatabase
 
 from .engine import RULES
@@ -21,6 +22,67 @@ MAX_CHECKPOINT_BYTES = 1_048_576
 ScopeKey = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]*$", max_length=128)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 ShortText = Annotated[str, Field(max_length=128)]
+ClearReceipt = tuple[str, str]
+
+
+class HeatingCheckpointWriter:
+    """Keep I/O off the evaluation callback and acknowledge only current receipts."""
+
+    def __init__(
+        self, writer: SnapshotWriter, save: Callable[[Mapping[str, Any]], None]
+    ) -> None:
+        self._writer = writer
+        self._save = save
+        self._owner = uuid4().hex
+        self._writer.claim(self._owner)
+        self._revision = 0
+        self._latest: Mapping[str, Any] | None = None
+        self._submitted: dict[str, ClearReceipt] = {}
+        self._durable: dict[str, ClearReceipt] = {}
+        self._waiting_since: float | None = None
+        self._retry = False
+        self.error: str | None = None
+
+    def wait_for_prior_owner(self, seconds: float) -> bool:
+        """Fence old writes before a new application owner reads its checkpoint."""
+        return not self._writer.busy or self._writer.wait_for_progress(seconds)
+
+    def observe(self, now: float, allowance: float) -> None:
+        """Consume completion on the owner callback, with a bounded wait diagnosis."""
+        result = self._writer.drain(self._owner)
+        if result is not None and result.revision == self._revision:
+            self._waiting_since = None
+            self.error = result.error
+            self._retry = result.error is not None
+            if not self._retry:
+                self._durable = self._submitted.copy()
+        if self._waiting_since is not None and now - self._waiting_since >= allowance:
+            self.error = "checkpoint_ack_timeout"
+
+    def acknowledges(self, name: str, receipt: ClearReceipt) -> bool:
+        """Match one committed generation to the original incident and attempt."""
+        return self.error is None and self._durable.get(name) == receipt
+
+    def submit(
+        self,
+        snapshot: Mapping[str, Any],
+        receipts: Mapping[str, ClearReceipt],
+        now: float,
+    ) -> None:
+        """Offer a complete snapshot while keeping only the latest unstarted write."""
+        if snapshot == self._latest and not self._retry:
+            return
+        revision = self._revision + 1
+        if not self._writer.enqueue(self._owner, revision, snapshot, self._save):
+            self.error = "checkpoint_not_admitted"
+            self._retry = True
+            return
+        self._revision = revision
+        self._latest = snapshot
+        self._submitted = dict(receipts)
+        if self._waiting_since is None:
+            self._waiting_since = now
+        self._retry = False
 
 
 class HeatingAssertion(BaseModel):
