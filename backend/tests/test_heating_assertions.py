@@ -1,17 +1,19 @@
 """Validate the heating owner ledger independently of component configuration."""
 
+import json
 from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
-from components.core.sqlite_state_store import SqliteStateDatabase
+from components.core.sqlite_state_store import SqliteStateDatabase, SqliteStateStore
 from components.safetycomponents.heating.assertion_store import (
     MAX_ASSERTIONS,
     MAX_CHECKPOINT_BYTES,
     HeatingAssertion,
     HeatingAssertionCheckpoint,
     HeatingAssertionStore,
+    HeatingRuntimeStore,
     load_heating_assertions,
 )
 from components.safetycomponents.heating.state import fingerprint
@@ -120,40 +122,81 @@ def test_atomic_checkpoint_and_exact_byte_bound(tmp_path, monkeypatch):
     assert store.load() == checkpoint
 
 
+def runtime_with_assertion(original):
+    contract = {
+        "systems": {"Main": {"profile": "Fixture", "rooms": {}}},
+        "profiles": {"Fixture": {"enabled_rules": ["R01", "R04"]}},
+    }
+    return {
+        "version": 2,
+        "contract": contract,
+        "fingerprint": fingerprint(contract),
+        "engines": {"Main": {"episodes": {}}},
+        "latches": {
+            original.symptom_id: {"active": True},
+            "Heating_supervision_loss_Main": {"active": False},
+        },
+        "incidents": {original.fault_id: original.incident_id},
+        "incident_owners": {original.fault_id: original.symptom_id},
+    }
+
+
 def test_committed_empty_ledger_prevents_legacy_checkpoint_resurrection(tmp_path):
     database = SqliteStateDatabase(tmp_path / "heating.sqlite3")
     legacy_path = tmp_path / "legacy.json"
     assert load_heating_assertions(database, legacy_path) is None
     original = assertion()
-    contract = {
-        "systems": {"Main": {"profile": "Fixture", "rooms": {}}},
-        "profiles": {"Fixture": {"enabled_rules": ["R01", "R04"]}},
-    }
-    database.store("heating_monitor_state", legacy_path).save(
-        {
-            "version": 2,
-            "contract": contract,
-            "fingerprint": fingerprint(contract),
-            "engines": {"Main": {"episodes": {}}},
-            "latches": {
-                original.symptom_id: {"active": True},
-                "Heating_supervision_loss_Main": {"active": False},
-            },
-            "incidents": {original.fault_id: original.incident_id},
-            "incident_owners": {original.fault_id: original.symptom_id},
-        }
-    )
+    snapshot = runtime_with_assertion(original)
+    database.store("heating_monitor_state", legacy_path).save(snapshot)
     loaded = load_heating_assertions(database, legacy_path)
     assert loaded is not None
     record = next(iter(loaded.records.values()))
     assert record.incident_id == original.incident_id
     assert record.status == "retained"
-    assert record.binding_fingerprint == fingerprint(contract)
+    assert record.binding_fingerprint == snapshot["fingerprint"]
     assert record.elapsed_seconds is None
 
     cleared = HeatingAssertionCheckpoint(generation=1)
     HeatingAssertionStore(database).save(cleared)
     assert load_heating_assertions(database, legacy_path) == cleared
+
+
+def test_committed_clear_during_v2_import_wins_with_monitor_disabled(tmp_path, monkeypatch):
+    database = SqliteStateDatabase(tmp_path / "heating.sqlite3")
+    legacy_path = tmp_path / "legacy.json"
+    legacy_path.write_text(json.dumps(runtime_with_assertion(assertion())), encoding="utf-8")
+    cleared = HeatingAssertionCheckpoint(generation=1)
+    original_load = SqliteStateStore.load
+
+    def commit_clear_during_import(store):
+        snapshot = original_load(store)
+        if store.name == "heating_monitor_state":
+            HeatingAssertionStore(database).save(cleared)
+        return snapshot
+
+    monkeypatch.setattr(SqliteStateStore, "load", commit_clear_during_import)
+    assert load_heating_assertions(database, legacy_path) == cleared
+
+
+def test_linked_v2_restart_is_idempotent(tmp_path):
+    database = SqliteStateDatabase(tmp_path / "heating.sqlite3")
+    storage = database.store("heating_monitor_state", tmp_path / "legacy.json")
+    snapshot = runtime_with_assertion(assertion())
+    storage.save(snapshot)
+    owner = HeatingRuntimeStore(storage)
+    assert owner.load_runtime() == (True, snapshot)
+    owner.select_current(owner.bindable_keys)
+    owner.save(snapshot)
+
+    restarted = HeatingRuntimeStore(storage)
+    stored = {**snapshot, "ledger_generation": 1}
+    assert restarted.load_runtime() == (True, stored)
+    first = restarted.assertions
+    assert first is not None
+    assert restarted.load_runtime() == (True, stored)
+    assert restarted.assertions == first
+    assert first.generation == 1
+    assert {row.incident_id for row in first.records.values()} == {str(UUID(int=1))}
 
 
 def test_linked_checkpoint_rolls_back_both_namespaces_when_either_write_fails(
