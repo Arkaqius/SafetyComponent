@@ -6,6 +6,8 @@ Review the read-only chain from permitted room need through controller request a
 
 Use the existing Beads epic `sc-sk36a813edd5f8d8b9281a` and task IDs. T001–T003 reconcile the archived paths and completion criteria with current sources and evidence. Record any approved path or graph revision with the affected legacy IDs before changing task prerequisites. This plan is the review input for those tasks.
 
+The [specification](spec.md) maps the legacy scenarios to current [feature obligations](requirements.sdoc). The [design decisions](architecture.sdoc) allocate startup retention, bounded storage ordering and diagnostic projection. Use the [case manifest](verification.json) and [verification procedure](quickstart.md) for graph review and acceptance. The local safety behavior remains governed by the existing SYS, SSRD and architecture sources.
+
 ## Work sequence
 
 1. Reconcile persistence, deadline, coverage and diagnostic acceptance against the current requirements. Use the existing test cases and record the missing cases before implementation.
