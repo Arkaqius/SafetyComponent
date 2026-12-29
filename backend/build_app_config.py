@@ -24,6 +24,7 @@ from components.external_apis.core.configuration import resolve_provider_binding
 from components.safetycomponents.external_hazard.schema import (
     AirQualityPolicy, WeatherPolicy, validate_weather_response_budget,
 )
+from components.safetycomponents.heating.schema import MIN_NOTIFICATION_ACCEPTANCE_SECONDS
 from system_configuration import (
     FunctionalSafetyCalibrationSource,
     system_configuration_schema,
@@ -124,6 +125,23 @@ def _strip_default_prefix(values: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def heating_runtime_policy(
+    calibration: dict[str, Any], notification_deadlines: Mapping[int, int]
+) -> dict[str, Any]:
+    """Resolve the same acceptance budgets for compilation and saved-source review."""
+    return {
+        **copy.deepcopy(calibration),
+        "notification_acceptance_seconds": max(
+            MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+            notification_deadlines.get(3, MIN_NOTIFICATION_ACCEPTANCE_SECONDS),
+        ),
+        "thermal_notification_acceptance_seconds": max(
+            MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+            notification_deadlines.get(2, MIN_NOTIFICATION_ACCEPTANCE_SECONDS),
+        ),
+    }
+
+
 def _build_runtime_defaults(
     calibration: dict[str, Any], runtime_cfg: dict[str, Any]
 ) -> dict[str, Any]:
@@ -133,6 +151,7 @@ def _build_runtime_defaults(
     entity_monitor = calibration.get("entity_monitor", {})
     external_hazard = calibration.get("external_hazard", {})
     safety_door = calibration.get("safety_door", {})
+    notification_deadlines = runtime_cfg["notification"]["retry"]["deadlines_seconds"]
     internal_hazard = copy.deepcopy(
         calibration.get("internal_environmental_hazard", {})
     )
@@ -176,7 +195,9 @@ def _build_runtime_defaults(
                 )
             },
             "InternalEnvironmentalHazardMonitorComponent": internal_hazard,
-            "HeatingSystemMonitorComponent": copy.deepcopy(calibration.get("heating_system_monitor", {})),
+            "HeatingSystemMonitorComponent": heating_runtime_policy(
+                calibration.get("heating_system_monitor", {}), notification_deadlines
+            ),
         },
     }
 

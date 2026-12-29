@@ -25,7 +25,7 @@ from components.safetycomponents.heating.schema import (
     HeatingInput,
     HeatingProfile,
 )
-from heating_support import fictional_heating
+from heating_support import fictional_heating, reviewed_heating_configuration
 
 
 def binding(entity="sensor.any_source", **overrides):
@@ -265,7 +265,7 @@ def test_unqualified_safety_paths_cannot_be_activated_by_configuration(rule):
         HeatingProfile(enabled_rules=["R01", rule], provenance="test")
 
 
-def build_component(tmp_path, states, *, initial=100, configuration=None):
+def build_component(tmp_path, states, *, initial=100, configuration=None, commissioned=True):
     app = MagicMock()
     app.localizer = Localizer({"language": "pl"})
     app.state_database = SqliteStateDatabase(tmp_path / "state.sqlite3")
@@ -297,6 +297,8 @@ def build_component(tmp_path, states, *, initial=100, configuration=None):
         },
     }
     config = configuration or config
+    if commissioned:
+        config = reviewed_heating_configuration(config)
     symptoms, _ = monitor.get_symptoms_data({monitor.component_name: monitor}, config)
     for symptom in symptoms.values():
         assert monitor.init_safety_mechanism(

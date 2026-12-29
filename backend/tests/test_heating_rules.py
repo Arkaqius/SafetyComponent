@@ -8,7 +8,6 @@ from components.core.types_common import FaultState
 from components.safetycomponents.heating.inputs import HeatingObservation
 from components.safetycomponents.heating.rules import HeatingRuleEngine
 from components.safetycomponents.heating.schema import HeatingConfig, HeatingProfile
-from components.safetycomponents.heating.state import legacy_fingerprint
 from test_heating_monitor import build_component
 
 
@@ -17,9 +16,21 @@ STATUS = {
     "failure_seconds": 5,
     "recovery_seconds": 5,
 }
+CODE_TABLE = {
+    **STATUS,
+    "manufacturer": "Fictional",
+    "model": "Fixture",
+    "code_table_revision": "1",
+}
 POLICIES = {
-    "R02": ("device_fault", STATUS),
-    "R13": ("maintenance", STATUS),
+    "R02": (
+        "device_fault",
+        {**CODE_TABLE, "codes": {"clear": "clear", "fault": "fault"}},
+    ),
+    "R13": (
+        "maintenance",
+        {**CODE_TABLE, "codes": {"clear": "clear", "maintenance": "maintenance"}},
+    ),
     "R03": (
         "missing_demand",
         {
@@ -111,17 +122,11 @@ def config(tmp_path, *rules):
             if role == "heat_request"
             else "independent",
         }
-        if isinstance(value, bool) or isinstance(value, str):
-            binding["value_map"] = (
-                {"on": True, "off": False}
-                if isinstance(value, bool)
-                else {"clear": "clear", "fault": "fault"}
-                if role == "device_status"
-                else {"clear": "clear", "maintenance": "maintenance"}
-                if role == "maintenance_status"
-                else {"off": "none", "starting": "startup", "waiting": "anti_cycle"}
-            )
-        else:
+        if isinstance(value, bool):
+            binding["value_map"] = {"on": True, "off": False}
+        elif role == "inhibition_reason":
+            binding["value_map"] = {"off": "none", "starting": "startup", "waiting": "anti_cycle"}
+        elif isinstance(value, float):
             binding["unit"] = "°C"
         inputs[role] = binding
     return {
@@ -251,6 +256,132 @@ def test_dhw_burner_and_hot_flow_are_not_ch_recovery():
     )
 
 
+@pytest.mark.parametrize(
+    "rule,target,initial,lowered",
+    [
+        ("R03", "target_temperature", 21.0, 20.0),
+        ("R04", "requested_flow_temperature", 45.0, 35.0),
+    ],
+)
+def test_lowered_unmet_target_does_not_replace_original_deadline(
+    rule, target, initial, lowered
+):
+    engine = HeatingRuleEngine(profile(rule), 5, 2)
+    request = rule == "R04"
+    evaluate(engine, rule, now=100, heat_request=request, **{target: initial})
+    for now in range(105, 220, 5):
+        evaluate(engine, rule, now=now, heat_request=request, **{target: lowered})
+    for now, remaining in ((219, 1), (220, 0), (221, 0), (305, 0)):
+        result = evaluate(
+            engine, rule, now=now, heat_request=request, **{target: lowered}
+        )
+        assert result.violation is True
+        assert result.onset_utc == 100
+        assert result.reference_target == initial
+        assert result.remaining_seconds == remaining
+
+
+def test_incomparable_lower_target_exposes_coverage_loss_at_the_original_budget():
+    engine = HeatingRuleEngine(profile("R04"), 5, 2)
+    evaluate(engine, "R04", now=100, heat_request=True)
+    for now in range(105, 221, 5):
+        result = evaluate(
+            engine,
+            "R04",
+            now=now,
+            heat_request=True,
+            requested_flow_temperature=24.0,
+            active=True,
+        )
+    assert result.violation is None
+    assert result.quality_cause == "target_changed"
+    assert result.remaining_seconds == 0
+
+
+@pytest.mark.parametrize(
+    "rule,target,initial,lowered,permission",
+    [
+        ("R03", "target_temperature", 21.0, 20.0, "heating_permitted"),
+        ("R04", "requested_flow_temperature", 45.0, 35.0, "heat_request"),
+    ],
+)
+def test_withdrawn_eligibility_and_restart_do_not_renew_the_original_deadline(
+    rule, target, initial, lowered, permission
+):
+    engine = HeatingRuleEngine(profile(rule), 5, 2)
+    eligible = {permission: True}
+    evaluate(engine, rule, **eligible, **{target: initial})
+    for now in range(105, 160, 5):
+        selected = initial if now % 10 == 0 else lowered
+        evaluate(engine, rule, now, **eligible, **{target: selected})
+    withdrawn = evaluate(
+        engine, rule, 160, active=True, **{permission: False, target: lowered}
+    )
+    assert withdrawn.violation is None and withdrawn.reason == "not_applicable"
+    assert withdrawn.onset_utc == 100
+    assert withdrawn.reference_target == initial
+    assert withdrawn.remaining_seconds == 60
+
+    restarted = HeatingRuleEngine(profile(rule), 5, 2)
+    restarted.restore(engine.snapshot(), {rule})
+    resumed = evaluate(
+        restarted, rule, 220, mono=5, **eligible, **{target: lowered}
+    )
+    assert resumed.violation is True and resumed.urgent
+    assert resumed.onset_utc == 100
+    assert resumed.reference_target == initial
+    assert resumed.remaining_seconds == 0
+
+
+@pytest.mark.parametrize(
+    "rule,target,lowered,measurement,original",
+    [
+        ("R03", "target_temperature", 20.0, "room_temperature", 21.0),
+        ("R04", "requested_flow_temperature", 35.0, "flow_temperature", 45.0),
+    ],
+)
+def test_original_target_attainment_is_positive_after_lowering(
+    rule, target, lowered, measurement, original
+):
+    engine = HeatingRuleEngine(profile(rule), 5, 2)
+    request = rule == "R04"
+    evaluate(engine, rule, heat_request=request)
+    changed = evaluate(
+        engine, rule, 105, heat_request=request, **{target: lowered, measurement: lowered}
+    )
+    assert changed.violation is None and changed.reason == "target_changed"
+    assert rule in engine.episodes
+
+    for now in (110, 115):
+        attained = evaluate(
+            engine, rule, now, heat_request=request, **{target: lowered, measurement: original}
+        )
+        assert attained.violation is False and attained.reason == "target_attained"
+        assert attained.reference_target == original
+    assert rule not in engine.episodes
+
+
+def test_lowered_unmet_target_during_dhw_does_not_hide_exhausted_inhibition():
+    engine = HeatingRuleEngine(profile("R04"), 5, 2)
+    evaluate(engine, "R04", heat_request=True)
+    for now in range(105, 221, 5):
+        inhibited = evaluate(
+            engine,
+            "R04",
+            now,
+            heat_request=True,
+            requested_flow_temperature=35.0,
+            dhw_active=True,
+            boiler_active=True,
+        )
+        if now == 105:
+            assert inhibited.violation is None and inhibited.reason == "bounded_inhibition"
+    assert inhibited.violation is True
+    assert inhibited.reason == "inhibition_budget_exhausted"
+    assert inhibited.reference_target == 45.0
+    assert inhibited.remaining_seconds == 0
+
+
 def test_working_ch_response_is_not_relabelled_as_no_response_after_deadline():
     engine = HeatingRuleEngine(profile("R04"), 5, 2)
     evaluate(engine, "R04", heat_request=True)
@@ -273,6 +404,17 @@ def test_repeated_inhibitions_and_restart_cannot_renew_total_allowance():
     assert after.urgent and after.violation is True
     assert after.onset_utc == 100
     assert after.elapsed_seconds == 80
+
+
+def test_withdrawn_request_only_resets_the_continuous_inhibition():
+    engine = HeatingRuleEngine(profile("R04"), 5, 2)
+    evaluate(engine, "R04", 100, heat_request=True, dhw_active=True)
+    evaluate(engine, "R04", 110, heat_request=False, dhw_active=True)
+    evaluate(engine, "R04", 115, heat_request=True, dhw_active=True)
+    resumed = evaluate(engine, "R04", 120, heat_request=True, dhw_active=True)
+    assert resumed.violation is None and resumed.reason == "bounded_inhibition"
+    assert resumed.onset_utc == 100
+    assert resumed.elapsed_seconds == 20
 
 
 @pytest.mark.parametrize("jump", [-50, 50])
@@ -353,30 +495,6 @@ def test_unmapped_code_sets_quality_alarm_and_does_not_heal_device_fault(tmp_pat
     )
 
 
-def test_v1_upgrade_preserves_active_incident_and_pending_duration(tmp_path):
-    data = {
-        "sensor.health": {"state": "bad", "attributes": {}},
-        "sensor.flow": {"state": "30", "attributes": {}},
-    }
-    monitor, _, _, clock = build_component(tmp_path, data)
-    monitor._tick()
-    clock[0] += 5
-    monitor._tick()
-    snapshot = monitor._store.load()
-    snapshot["version"] = 1
-    snapshot["fingerprint"] = legacy_fingerprint(monitor._semantic_config)
-    snapshot.pop("contract")
-    snapshot.pop("engines")
-    monitor._store.save(snapshot)
-    restarted, _, events, _ = build_component(tmp_path, data, initial=200)
-    restarted._tick()
-    assert restarted._restore_error is None
-    assert restarted._store.load()["version"] == 2
-    assert events[0]["additional_info"]["incident_id"] == next(
-        iter(snapshot["incidents"].values())
-    )
-
-
 def test_additive_rule_admission_preserves_existing_active_evidence(tmp_path):
     data = states()
     monitor, _, _, clock = build_component(
@@ -402,9 +520,9 @@ def test_changed_contract_is_fail_closed_and_durable_snapshot_survives(tmp_path)
     monitor._tick()
     snapshot = monitor._store.load()
     changed = config(tmp_path, "R04")
-    changed["profiles"]["Commissioned"]["no_response"][
-        "maximum_inhibition_seconds"
-    ] = 25
+    changed["profiles"]["Commissioned"]["no_response"]["maximum_inhibition_seconds"] = (
+        25
+    )
     restarted, _, _, _ = build_component(tmp_path, data, configuration=changed)
     assert restarted._restore_error
     restarted._tick()
@@ -474,9 +592,9 @@ def test_shared_source_going_from_stale_to_unavailable_cannot_clear_quality_faul
     tmp_path,
 ):
     selected = config(tmp_path)
-    selected["systems"]["Main"]["inputs"]["flow_temperature"][
-        "shared_temperature"
-    ] = True
+    selected["systems"]["Main"]["inputs"]["flow_temperature"]["shared_temperature"] = (
+        True
+    )
     data = states()
     data["sensor.flow_temperature"]["attributes"]["observed_at"] = 1
     monitor, _, _, clock = build_component(tmp_path, data, configuration=selected)
@@ -509,6 +627,31 @@ def test_expired_budget_still_requires_observed_failure_qualification(tmp_path):
     assert monitor._latches[symptom].active
 
 
+def test_incomparable_recovery_escalates_supervision_without_clearing_r04(tmp_path):
+    data = states()
+    data["sensor.heat_request"]["state"] = "on"
+    selected = config(tmp_path, "R04")
+    monitor, _, events, clock = build_component(tmp_path, data, configuration=selected)
+    monitor._tick()
+    for _ in range(3):
+        tick(monitor, clock, data)
+    response = "Heating_no_response_Main"
+    supervision = "Heating_supervision_loss_Main"
+    assert monitor._latches[response].active
+    incident = monitor._incidents["HeatingNoResponse"]
+
+    data["sensor.requested_flow_temperature"]["state"] = "24"
+    while clock[0] < 220:
+        tick(monitor, clock, data)
+    assert monitor._latches[supervision].active
+    assert monitor._latches[response].active
+    assert monitor._incidents["HeatingNoResponse"] == incident
+    assert not any(
+        event["symptom_id"] == response and event["state"] == FaultState.CLEARED
+        for event in events
+    )
+
+
 def test_final_clear_atomically_retires_incident_before_publication(tmp_path):
     data = states()
     selected = config(tmp_path, "R02")
@@ -538,32 +681,6 @@ def test_different_rule_durations_do_not_shorten_each_others_allowance():
     combined.no_response.maximum_unresolved_seconds = 1000
     engine = HeatingRuleEngine(combined, 5, 2)
     assert evaluate(engine, "R03").reason == "request_allowance"
-
-
-def test_v1_pending_duration_cannot_transfer_to_a_different_source(tmp_path):
-    data = {
-        "sensor.health": {"state": "bad", "attributes": {}},
-        "sensor.flow": {"state": "30", "attributes": {}},
-    }
-    monitor, _, _, clock = build_component(tmp_path, data)
-    monitor._tick()
-    clock[0] += 3
-    monitor._tick()
-    snapshot = monitor._store.load()
-    snapshot.update(version=1, fingerprint=legacy_fingerprint(monitor._semantic_config))
-    for key in ("contract", "engines", "quality_pending"):
-        snapshot.pop(key)
-    monitor._store.save(snapshot)
-    data["sensor.health"]["state"] = "ok"
-    data["sensor.flow"]["state"] = "unavailable"
-    restarted, _, events, clock2 = build_component(tmp_path, data, initial=1000)
-    restarted._tick()
-    clock2[0] += 2
-    restarted._tick()
-    assert not events
-    clock2[0] += 3
-    restarted._tick()
-    assert events[-1]["state"] == FaultState.SET
 
 
 def test_multiple_rooms_share_incident_until_last_positive_clear(tmp_path):

@@ -5,6 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from uuid import UUID
+
+
+def heating_incident_id(value: Any) -> str:
+    """Accept only the canonical incident identifier supplied by a heating rule."""
+    if not isinstance(value, str) or len(value) != 36:
+        return ""
+    try:
+        return value if str(UUID(value)) == value else ""
+    except ValueError:
+        return ""
 
 
 class DeliveryDisposition(str, Enum):
@@ -93,11 +104,15 @@ class PendingDelivery:
     target_services: tuple[str, ...] = ()
     deadline_missed: bool = False
     incident_id: str = ""
+    heating_incident_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-safe representation."""
 
-        return vars(self).copy()
+        payload = vars(self).copy()
+        if not self.heating_incident_id:
+            payload.pop("heating_incident_id")
+        return payload
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "PendingDelivery":
@@ -119,4 +134,5 @@ class PendingDelivery:
             ),
             deadline_missed=bool(value.get("deadline_missed", False)),
             incident_id=str(value.get("incident_id", "")),
+            heating_incident_id=heating_incident_id(value.get("heating_incident_id")),
         )

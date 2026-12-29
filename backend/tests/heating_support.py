@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 from unittest.mock import Mock
 
 from components.core.sqlite_state_store import SqliteStateStore
-from components.safetycomponents.heating.schema import HeatingConfig, HeatingInput
+from components.safetycomponents.heating.schema import HeatingConfig, HeatingInput, required_inputs
 
 
 @dataclass
@@ -111,6 +112,47 @@ class HeatingFixture:
         return self.samples.get(entity_id)
 
 
+def reviewed_heating_configuration(configuration: dict[str, Any]) -> dict[str, Any]:
+    """Supply fictional review evidence for fixtures exercising admitted rules."""
+    reviewed = deepcopy(configuration)
+    parsed = HeatingConfig.model_validate(reviewed)
+    for key, system in parsed.systems.items():
+        profile = parsed.profiles[system.profile]
+        if system.qualification is not None or profile.enabled_rules == ["R01"]:
+            continue
+        roles: set[str] = set()
+        for rule in profile.enabled_rules:
+            if rule == "R01":
+                continue
+            required = required_inputs(rule, profile.rule_policy(rule))
+            if rule in {"R03", "R09"} and system.rooms:
+                roles.update(
+                    f"rooms.{room_key}.{role}" if role in room.inputs else role
+                    for room_key, room in system.rooms.items()
+                    for role in required
+                )
+            else:
+                roles.update(required)
+        bindings = system.evidence_inputs()
+        reviewed["systems"][key]["qualification"] = {
+            "schema_version": 1,
+            "equipment_ref": "Fictional equipment review",
+            "policy_fingerprint": profile.policy_fingerprint(),
+            "reviewed_at": "2026-01-30T12:00:00Z",
+            "bindings": {
+                role: {
+                    "producer_ref": "Fictional source review",
+                    "meaning": role,
+                    "cadence_bound_seconds": min(5, bindings[role].max_age_seconds),
+                    "independence_basis": "Fixture observations",
+                    "topology_basis": "Fixture topology",
+                }
+                for role in sorted(roles)
+            },
+        }
+    return reviewed
+
+
 def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
     """Build equivalent facts from different equipment contracts and raw values."""
     prefix = "relay" if alternate else "gateway"
@@ -146,7 +188,6 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
         "device_status": source(
             "device_status",
             device_code,
-            value_map={device_code: "fault", healthy_code: "clear"},
         ),
         "boiler_active": source("boiler_active", "off", value_map=on_off),
         "dhw_active": source("dhw_active", "off", value_map=on_off),
@@ -187,10 +228,19 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
         "failure_seconds": 5,
         "recovery_seconds": 5,
     }
+    code_policy = {
+        **status_policy,
+        "manufacturer": "Fictional",
+        "model": "Relay" if alternate else "Gateway",
+        "code_table_revision": "2" if alternate else "1",
+    }
     policy: dict[str, Any] = {
         "enabled_rules": ["R01", "R02", "R03", "R04"],
         "provenance": policy_reference,
-        "device_fault": status_policy,
+        "device_fault": {
+            **code_policy,
+            "codes": {device_code: "fault", healthy_code: "clear", "last_error": "historical"},
+        },
         "missing_demand": {
             **status_policy,
             "need_on_margin_k": 1,
@@ -214,10 +264,12 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
         inputs["maintenance_status"] = source(
             "maintenance_status",
             "ready",
-            value_map={"ready": "clear", "service": "maintenance"},
         )
         policy["enabled_rules"].append("R13")
-        policy["maintenance"] = status_policy
+        policy["maintenance"] = {
+            **code_policy,
+            "codes": {"ready": "clear", "service": "maintenance", "last_service": "historical"},
+        }
 
     config = HeatingConfig.model_validate(
         {

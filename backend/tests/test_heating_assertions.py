@@ -14,6 +14,7 @@ from components.safetycomponents.heating.assertion_store import (
     HeatingAssertionStore,
     load_heating_assertions,
 )
+from components.safetycomponents.heating.state import fingerprint
 
 
 def assertion(**changes):
@@ -124,21 +125,74 @@ def test_committed_empty_ledger_prevents_legacy_checkpoint_resurrection(tmp_path
     legacy_path = tmp_path / "legacy.json"
     assert load_heating_assertions(database, legacy_path) is None
     original = assertion()
+    contract = {
+        "systems": {"Main": {"profile": "Fixture", "rooms": {}}},
+        "profiles": {"Fixture": {"enabled_rules": ["R01", "R04"]}},
+    }
     database.store("heating_monitor_state", legacy_path).save(
         {
-            "version": 1,
-            "latches": {original.symptom_id: {"active": True}},
+            "version": 2,
+            "contract": contract,
+            "fingerprint": fingerprint(contract),
+            "engines": {"Main": {"episodes": {}}},
+            "latches": {
+                original.symptom_id: {"active": True},
+                "Heating_supervision_loss_Main": {"active": False},
+            },
             "incidents": {original.fault_id: original.incident_id},
+            "incident_owners": {original.fault_id: original.symptom_id},
         }
     )
     loaded = load_heating_assertions(database, legacy_path)
     assert loaded is not None
     record = next(iter(loaded.records.values()))
     assert record.incident_id == original.incident_id
-    assert record.status == "unverified"
-    assert record.binding_fingerprint is None
+    assert record.status == "retained"
+    assert record.binding_fingerprint == fingerprint(contract)
     assert record.elapsed_seconds is None
 
     cleared = HeatingAssertionCheckpoint(generation=1)
     HeatingAssertionStore(database).save(cleared)
     assert load_heating_assertions(database, legacy_path) == cleared
+
+
+def test_linked_checkpoint_rolls_back_both_namespaces_when_either_write_fails(
+    tmp_path, monkeypatch
+):
+    database = SqliteStateDatabase(tmp_path / "heating.sqlite3")
+    runtime = database.store("heating_monitor_state", tmp_path / "legacy.json")
+    ledger = HeatingAssertionStore(database).storage
+    runtime.save_linked(
+        {"ledger_generation": 1}, ledger, {"generation": 1}, expected_generation=None
+    )
+
+    def fail_write(_connection, _sections):
+        raise ValueError("fixture failure after runtime replacement")
+
+    monkeypatch.setattr(ledger, "_write", fail_write)
+    with pytest.raises(ValueError, match="fixture failure"):
+        runtime.save_linked(
+            {"ledger_generation": 2}, ledger, {"generation": 2}, expected_generation=1
+        )
+    assert runtime.load_linked(ledger) == ({"ledger_generation": 1}, {"generation": 1})
+
+
+def test_linked_checkpoint_refuses_to_replace_newer_generation(tmp_path):
+    database = SqliteStateDatabase(tmp_path / "heating.sqlite3")
+    runtime = database.store("heating_monitor_state", tmp_path / "legacy.json")
+    ledger = HeatingAssertionStore(database).storage
+    runtime.save_linked(
+        {"ledger_generation": 1}, ledger, {"generation": 1}, expected_generation=None
+    )
+    runtime.save_linked(
+        {"ledger_generation": 2}, ledger, {"generation": 2}, expected_generation=1
+    )
+
+    with pytest.raises(ValueError, match="generation changed"):
+        runtime.save_linked(
+            {"ledger_generation": 2, "stale": True},
+            ledger,
+            {"generation": 2},
+            expected_generation=1,
+        )
+    assert runtime.load_linked(ledger) == ({"ledger_generation": 2}, {"generation": 2})

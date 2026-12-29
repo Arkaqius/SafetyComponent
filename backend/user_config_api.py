@@ -17,7 +17,7 @@ from typing import Any, Callable
 import yaml
 from pydantic import ValidationError
 
-from build_app_config import SYSTEM_CONFIG_PATH, compile_config, load_mapping
+from build_app_config import SYSTEM_CONFIG_PATH, compile_config, heating_runtime_policy, load_mapping
 from build_appdaemon_config import CORE_CONFIG_URL, fetch_core_config
 from configuration_model import validate_user_configuration_v2
 from components.core.functional_safety_diagnostics import (
@@ -29,6 +29,7 @@ from components.core.functional_safety_diagnostics import (
 from components.external_apis.core.configuration import export_provider_catalogue, resolve_provider_bindings
 from components.external_apis.home_assistant_state import HomeAssistantStateProvider
 from components.external_apis.supervisor_app import own_app_slug
+from components.safetycomponents.heating.qualification import saved_heating_qualification
 
 
 DEFAULT_USER_CONFIG_PATH = Path("/config/user_config.yml")
@@ -124,7 +125,8 @@ class UserConfigStore:
 
         system = load_mapping(self.system_path)
         calibration = system.get("calibration", {})
-        provider_defaults = system.get("runtime_cfg", {}).get("providers", {})
+        runtime = system.get("runtime_cfg", {})
+        provider_defaults = runtime.get("providers", {})
         temperature = calibration.get("temperature", {})
         safety_door = calibration.get("safety_door", {})
         entity_monitor = calibration.get("entity_monitor", {})
@@ -183,6 +185,14 @@ class UserConfigStore:
             "user_config": user_config,
             "template_user_config": load_mapping(self.example_path)["user_config"],
             "system_defaults": system_defaults,
+            "heating_qualification": saved_heating_qualification(
+                heating_runtime_policy(
+                    calibration.get("heating_system_monitor", {}),
+                    runtime.get("notification", {}).get("retry", {}).get("deadlines_seconds", {}),
+                ),
+                (user_config.get("installation") or {}).get("heating_systems", {}),
+                enabled=bool((user_config.get("components_enabled") or {}).get("HeatingSystemMonitorComponent", False)),
+            ) if validation_error is None else {"schema_version": 1, "source": "saved", "error": "invalid_configuration"},
             "revision": ABSENT_REVISION if setup_required else self._revision(raw),
             "restart_required": False,
             "setup_required": setup_required,

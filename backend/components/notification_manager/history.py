@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from components.notification_manager.models import PendingDelivery, TargetDeliveryResult
+from components.notification_manager.models import PendingDelivery, TargetDeliveryResult, heating_incident_id
 
 
 HISTORY_LIMIT = 100
@@ -46,6 +46,7 @@ def submission_entry(
         "service": target.service[:256],
         "result": target.disposition.value,
         "deadline_missed": delivery.deadline_missed,
+        **({"heating_incident_id": delivery.heating_incident_id} if delivery.heating_incident_id else {}),
     }
 
 
@@ -95,6 +96,9 @@ def restore_history(raw: Any) -> list[dict[str, Any]]:
                 deadline_missed=entry.get("deadline_missed") is True,
                 text_truncated=entry.get("text_truncated") is True,
             )
+            incident = heating_incident_id(entry.get("heating_incident_id"))
+            if incident:
+                restored["heating_incident_id"] = incident
             entries.append(restored)
         except (KeyError, TypeError, ValueError):
             continue

@@ -10,11 +10,11 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from components.core.snapshot_writer import SnapshotWriter
-from components.core.sqlite_state_store import SqliteStateDatabase
+from components.core.sqlite_state_store import SqliteStateDatabase, SqliteStateStore
 
 from .engine import RULES
 from .schema import RuleKey
-from .state import fingerprint
+from .state import contract_latches, fingerprint
 
 NAMESPACE = "heating_assertions"
 MAX_ASSERTIONS = 4096
@@ -187,6 +187,12 @@ class HeatingAssertionStore:
         HeatingAssertionCheckpoint.model_validate(payload)
         self.storage.save(payload)
 
+    @classmethod
+    def decode(cls, payload: dict[str, Any]) -> HeatingAssertionCheckpoint:
+        """Validate loaded ledger bytes before trusting assertion identities."""
+        cls._check_bytes(payload)
+        return HeatingAssertionCheckpoint.model_validate(payload)
+
     @staticmethod
     def _check_bytes(payload: Mapping[str, Any]) -> None:
         size = len(
@@ -207,40 +213,33 @@ def _legacy_identity(symptom_id: str) -> tuple[str, str, str | None]:
     raise ValueError("Unknown legacy heating assertion rule")
 
 
-def legacy_assertions(snapshot: dict[str, Any]) -> HeatingAssertionCheckpoint:
-    """Read unresolved v1/v2 identities without reviving historical recovery samples."""
+def assertions_from_runtime(snapshot: dict[str, Any]) -> HeatingAssertionCheckpoint:
+    """Read unresolved v2 identities without reviving historical recovery samples."""
     if not snapshot:
         return HeatingAssertionCheckpoint(generation=0)
     version = snapshot.get("version")
     latches = snapshot.get("latches")
     incidents = snapshot.get("incidents")
-    if (
-        type(version) is not int
-        or version not in {1, 2}
-        or not isinstance(latches, dict)
-        or not isinstance(incidents, dict)
-    ):
-        raise ValueError("Invalid legacy heating checkpoint")
+    if type(version) is not int or version != 2:
+        raise ValueError("Unsupported heating runtime version")
+    if not isinstance(latches, dict) or not isinstance(incidents, dict):
+        raise ValueError("Invalid heating runtime checkpoint")
     if len(latches) > MAX_ASSERTIONS:
         raise ValueError("Legacy heating checkpoint exceeds its record bound")
-    contract_fingerprint = None
-    engines: dict[str, Any] = {}
-    owners: dict[str, Any] = {}
-    contract: dict[str, Any] = {}
-    if version == 2:
-        raw_contract = snapshot.get("contract")
-        raw_engines = snapshot.get("engines")
-        raw_owners = snapshot.get("incident_owners")
-        if (
-            not isinstance(raw_contract, dict)
-            or snapshot.get("fingerprint") != fingerprint(raw_contract)
-            or not isinstance(raw_engines, dict)
-            or not isinstance(raw_owners, dict)
-            or set(raw_owners) != set(incidents)
-        ):
-            raise ValueError("Invalid legacy heating contract or incident owners")
-        contract, engines, owners = raw_contract, raw_engines, raw_owners
-        contract_fingerprint = snapshot["fingerprint"]
+    contract = snapshot.get("contract")
+    engines = snapshot.get("engines")
+    owners = snapshot.get("incident_owners")
+    if (
+        not isinstance(contract, dict)
+        or snapshot.get("fingerprint") != fingerprint(contract)
+        or not isinstance(engines, dict)
+        or not isinstance(owners, dict)
+        or set(owners) != set(incidents)
+    ):
+        raise ValueError("Invalid heating runtime contract or incident owners")
+    if set(latches) != contract_latches(contract):
+        raise ValueError("Invalid original heating latch registry")
+    systems, profiles = contract["systems"], contract["profiles"]
 
     records: dict[str, HeatingAssertion] = {}
     pending_owners = {
@@ -262,32 +261,14 @@ def legacy_assertions(snapshot: dict[str, Any]) -> HeatingAssertionCheckpoint:
         fault_id = RULES[rule][1]
         if owner_fault is not None and owner_fault != fault_id:
             raise ValueError("Legacy heating owner disagrees with trusted rule scope")
-        if version == 2:
-            systems, profiles = contract.get("systems"), contract.get("profiles")
-            binding = systems.get(installation) if isinstance(systems, dict) else None
-            if not isinstance(binding, dict):
-                raise ValueError(
-                    "Legacy heating assertion has no original installation"
-                )
-            rooms = binding.get("rooms", {})
-            profile_key = binding.get("profile")
-            profile = (
-                profiles.get(profile_key)
-                if isinstance(profiles, dict) and isinstance(profile_key, str)
-                else None
-            )
-            rules = profile.get("enabled_rules") if isinstance(profile, dict) else None
-            if (
-                not isinstance(rules, list)
-                or rule not in rules
-                or (
-                    room is not None
-                    and (not isinstance(rooms, dict) or room not in rooms)
-                )
-            ):
-                raise ValueError(
-                    "Legacy heating assertion is outside its original contract"
-                )
+        binding = systems.get(installation)
+        if not isinstance(binding, dict):
+            raise ValueError("Heating assertion has no original installation")
+        rooms = binding.get("rooms", {})
+        profile_key = binding["profile"]
+        rules = profiles[profile_key]["enabled_rules"]
+        if rule not in rules or (room is not None and room not in rooms):
+            raise ValueError("Heating assertion is outside its original contract")
         engine = engines.get(installation, {})
         episodes = engine.get("episodes", {}) if isinstance(engine, dict) else {}
         episode = episodes.get(symptom_id, {}) if isinstance(episodes, dict) else {}
@@ -301,10 +282,11 @@ def legacy_assertions(snapshot: dict[str, Any]) -> HeatingAssertionCheckpoint:
                 "installation": installation,
                 "room": room,
                 "incident_id": incidents.get(fault_id),
-                "status": "retained" if contract_fingerprint else "unverified",
-                "binding_fingerprint": contract_fingerprint,
-                "onset_utc": episode.get("onset_utc"),
+                "status": "retained",
+                "binding_fingerprint": snapshot["fingerprint"],
+                "onset_utc": episode.get("onset_utc", value.get("asserted_at_utc")),
                 "elapsed_seconds": episode.get("elapsed_seconds"),
+                "cause": value.get("asserted_cause"),
                 "recovery_reference": episode.get("reference_target"),
             }
         )
@@ -339,4 +321,123 @@ def load_heating_assertions(
         "heating_monitor_state", legacy_path, max_bytes=MAX_CHECKPOINT_BYTES
     )
     snapshot = legacy.load()
-    return legacy_assertions(snapshot) if snapshot else None
+    return assertions_from_runtime(snapshot) if snapshot else None
+
+
+class HeatingRuntimeStore:
+    """Use a single durable generation for runtime state and heating assertions."""
+
+    def __init__(self, runtime: SqliteStateStore) -> None:
+        self._runtime = runtime
+        self._ledger = HeatingAssertionStore(runtime.database).storage
+        self.assertions: HeatingAssertionCheckpoint | None = None
+        self.bindable_keys: set[str] = set()
+        self.generation_mismatch = False
+        self.ready = False
+        self._generation: int | None = None
+        self._retained: dict[str, HeatingAssertion] = {}
+        self._current: dict[str, HeatingAssertion] = {}
+
+    def load_runtime(self) -> tuple[bool, dict[str, Any]]:
+        """Prefer the ledger even when an older runtime still reports active danger."""
+        try:
+            runtime, ledger = self._runtime.load_linked(self._ledger)
+        except (OSError, ValueError, TypeError):
+            # Corrupt runtime bytes must not conceal independently valid assertions.
+            ledger = self._ledger.load_committed()
+            if ledger is not None:
+                self.assertions = HeatingAssertionStore.decode(ledger)
+            raise
+        existed = runtime is not None
+        if runtime is None and ledger is None:
+            # Import first, then inspect the linked generation again. A new
+            # authoritative ledger wins even if it appeared during import.
+            self._runtime.load()
+            runtime, ledger = self._runtime.load_linked(self._ledger)
+        if ledger is None:
+            snapshot = runtime if runtime is not None else {}
+            if snapshot:
+                self.assertions = assertions_from_runtime(snapshot)
+                if "ledger_generation" in snapshot:
+                    self.generation_mismatch = True
+                    return False, {}
+                self.bindable_keys = set(self.assertions.records)
+            return existed, snapshot
+
+        self.assertions = HeatingAssertionStore.decode(ledger)
+        self._generation = self.assertions.generation
+        if (
+            runtime is not None
+            and type(runtime.get("ledger_generation")) is int
+            and runtime["ledger_generation"] == self._generation
+        ):
+            projected = assertions_from_runtime(runtime).records
+            expected = {
+                key
+                for key, record in self.assertions.records.items()
+                if record.status == "current"
+            }
+            if projected.keys() == expected:
+                self.bindable_keys = expected
+                return True, runtime
+        self.generation_mismatch = True
+        return False, {}
+
+    def select_current(self, current_keys: set[str]) -> None:
+        """Keep every unbound historical assertion outside the new evaluation scope."""
+        records = self.assertions.records if self.assertions else {}
+        self._current = {
+            key: record for key, record in records.items() if key in current_keys
+        }
+        self._retained = {
+            key: record.model_copy(update={"status": "retained"})
+            if record.status == "current"
+            else record
+            for key, record in records.items()
+            if key not in current_keys
+        }
+        self.ready = True
+
+    def save(self, snapshot: Mapping[str, Any]) -> None:
+        """Commit ledger and runtime together, preserving records outside the owner."""
+        if not self.ready:
+            raise ValueError("Heating assertion owner has not reconciled startup")
+        generation = (self._generation or 0) + 1
+        runtime = {**snapshot, "ledger_generation": generation}
+        current = {
+            key: record.model_copy(update={"status": "current"})
+            for key, record in assertions_from_runtime(runtime).records.items()
+        }
+        if current.keys() & self._retained.keys():
+            raise ValueError(
+                "A current checkpoint cannot replace a retained heating assertion"
+            )
+        known = {
+            (record.symptom_id, record.incident_id): record
+            for record in self._current.values()
+        }
+        for key, record in current.items():
+            previous = known.get((record.symptom_id, record.incident_id))
+            if previous is None:
+                continue
+            current[key] = record.model_copy(
+                update={
+                    "onset_utc": previous.onset_utc
+                    if previous.onset_utc is not None
+                    else record.onset_utc,
+                    "cause": previous.cause
+                    if previous.cause is not None
+                    else record.cause,
+                }
+            )
+        checkpoint = HeatingAssertionCheckpoint(
+            generation=generation, records={**self._retained, **current}
+        )
+        self._runtime.save_linked(
+            runtime,
+            self._ledger,
+            json.loads(checkpoint.encode()),
+            expected_generation=self._generation,
+        )
+        self._generation = generation
+        self._current = current

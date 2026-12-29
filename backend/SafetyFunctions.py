@@ -311,7 +311,8 @@ class SafetyFunctions(hass.Hass):
                 if isinstance(component_instance, HeatingSystemMonitorComponent):
                     component_instance.configure_state_writer(
                         self.__dict__.get("_snapshot_writers", {}).get("heating_monitor_state")
-                        or process_snapshot_writer("heating_monitor_state")
+                        or process_snapshot_writer("heating_monitor_state"),
+                        assertion_ledger=True,
                     )
 
                 component_cfg = self.safety_components_cfg[component_name]
@@ -584,13 +585,13 @@ class SafetyFunctions(hass.Hass):
         current_heating = {
             key for key, record in self._heating_assertions.items()
             if isinstance(heating, HeatingSystemMonitorComponent)
-            and heating.accepts_restored_assertion(record.symptom_id, record.fault_id, record.incident_id)
+            and heating.accepts_restored_assertion(key, record.symptom_id, record.fault_id, record.incident_id)
         }
         self.fm.restore_heating_assertions(
             self._heating_assertions, current_keys=current_heating, uncertain_faults=heating_uncertain
         )
         if isinstance(heating, HeatingSystemMonitorComponent):
-            heating.finish_startup_assertion_restore()
+            heating.finish_startup_assertion_restore(current_heating)
         entity_monitor = self.sm_modules.get("EntityMonitorComponent")
         monitor_bindings = (
             entity_monitor.get_degradation_bindings()
@@ -678,6 +679,12 @@ class SafetyFunctions(hass.Hass):
             if recovery_persistence_cfg.get("enabled", False)
             else InMemoryRecoveryStateStore()
         )
+        heating_recovery = frozenset(
+            key for key, symptom in self.symptoms.items()
+            if isinstance(symptom.module, HeatingSystemMonitorComponent)
+        ) | frozenset(
+            record.symptom_id for record in self._heating_assertions.values()
+        )
         self.reco_man: RecoveryManager = RecoveryManager(
             self,
             self.fm,
@@ -688,8 +695,8 @@ class SafetyFunctions(hass.Hass):
             restore_excluded_symptoms=frozenset(self._external_assertions) | frozenset(
                 key for key, symptom in self.symptoms.items()
                 if symptom.sm_name in {"sm_ext_weather_exposure", "sm_ext_outdoor_air_quality_exposure"}
-                or isinstance(symptom.module, HeatingSystemMonitorComponent)
-            ) | frozenset(record.symptom_id for record in self._heating_assertions.values()),
+            ),
+            fresh_evidence_symptoms=heating_recovery,
             state_store=recovery_state_store,
             degradation=self.degradation,
             diagnostics_observer=self.self_diagnostics.record_app_cause,
@@ -733,6 +740,10 @@ class SafetyFunctions(hass.Hass):
         self.event_bus.subscribe("qualified_evaluation_pending", self.fm.mark_evaluation_pending, priority=0)
         self.event_bus.subscribe(
             "qualified_evaluation_unavailable", self.fm.mark_evaluation_unavailable, priority=0
+        )
+        self.event_bus.subscribe(
+            "heating_retention_changed", self._publish_safety_coverage,
+            priority=0, isolated=True, scope=self._root_scope,
         )
         self.event_bus.subscribe(
             "fault", self.notify_man.handle_fault_event, priority=0, isolated=True, scope=self._root_scope
@@ -1322,16 +1333,7 @@ class SafetyFunctions(hass.Hass):
                 recovery_manager.invalidate_restricted_proposals()
             except Exception as exc:
                 self.log(f"Unable to withdraw restricted recovery: {exc}", level="ERROR")
-        coverage = self._external_coverage_snapshot()
-        try:
-            self._set_internal_entity(
-                "sensor.safety_coverage_state",
-                coverage["state"],
-                attributes={key: value for key, value in coverage.items() if key != "state"},
-            )
-        except Exception as exc:
-            self.log(f"Unable to publish safety coverage: {exc}", level="ERROR")
-
+        self._publish_safety_coverage()
         if (
             getattr(self, "_coverage_reevaluation_enabled", False)
             and not getattr(self, "_coverage_reevaluating", False)
@@ -1341,6 +1343,17 @@ class SafetyFunctions(hass.Hass):
             self._coverage_reevaluation_handle = self._owned_root_timeout(
                 "coverage_reevaluation", self._reevaluate_coverage, 0
             )
+
+    def _publish_safety_coverage(self) -> None:
+        coverage = self._external_coverage_snapshot()
+        try:
+            self._set_internal_entity(
+                "sensor.safety_coverage_state",
+                coverage["state"],
+                attributes={key: value for key, value in coverage.items() if key != "state"},
+            )
+        except Exception as exc:
+            self.log(f"Unable to publish safety coverage: {exc}", level="ERROR")
 
     def _reevaluate_coverage(self, **_: Any) -> None:
         """Recheck restored H inputs once, using the normal qualified evaluator."""
@@ -1443,17 +1456,28 @@ class SafetyFunctions(hass.Hass):
         failed = False
         checkpoint = None
         try:
-            checkpoint = load_heating_assertions(self.state_database, state_file or HeatingCalibration().state_file)
+            monitor = self.sm_modules.get("HeatingSystemMonitorComponent")
+            if isinstance(monitor, HeatingSystemMonitorComponent):
+                checkpoint, failed = monitor.startup_assertions()
+            else:
+                checkpoint = load_heating_assertions(self.state_database, state_file or HeatingCalibration().state_file)
             if checkpoint is not None:
                 records = checkpoint.records
         except (OSError, ValueError, TypeError) as exc:
             failed = True
             self.log(f"Unable to load heating assertions: {type(exc).__name__}", level="ERROR")
         faults_with_records = {record.fault_id for record in records.values()}
+        incomplete = checkpoint is None or (failed and checkpoint.generation == 0)
         for rule, (_, fault_id, level) in HEATING_RULES.items():
             diagnostic = rule in {"R01", "R12", "R13"}
             prior = prior_records.get(fault_id)
-            if checkpoint is None and not diagnostic and isinstance(prior, dict) and prior.get("active") is True:
+            if (
+                incomplete
+                and not diagnostic
+                and fault_id not in faults_with_records
+                and isinstance(prior, dict)
+                and prior.get("active") is True
+            ):
                 uncertain.add(fault_id)
             if fault_id in faults_with_records or fault_id in uncertain:
                 self.fault_dict.setdefault(fault_id, {
@@ -1490,29 +1514,42 @@ class SafetyFunctions(hass.Hass):
     def _external_coverage_snapshot(self) -> dict[str, Any]:
         """Retained unresolved real danger cannot disappear from global coverage."""
         snapshot = self.degradation.snapshot(limit=32)
+        snapshot["runtime_id"] = getattr(self, "runtime_id", None)
         fault_manager = getattr(self, "fm", None)
         if fault_manager is None:
             return snapshot
-        records = [record for fault_id in ("ExternalWeatherExposure", "OutdoorAirQualityExposure")
+        external_faults = ("ExternalWeatherExposure", "OutdoorAirQualityExposure")
+        records = [record for fault_id in external_faults
                    for record in fault_manager.retained_assertions(fault_id)]
-        unknown = any(
-            key.startswith("RetainedUnknown")
-            for fault in fault_manager.faults.values()
-            for key in fault.evaluation.active_contributors
-        )
-        if records or unknown:
+        unknown_faults = {
+            fault_id for fault_id, fault in fault_manager.faults.items()
+            if f"RetainedUnknown{fault_id}" in fault.evaluation.active_contributors
+        }
+        unknown = bool(unknown_faults.intersection(external_faults))
+        if records or unknown_faults:
             if snapshot["state"] in {"FULL", "PARTIAL"}:
                 snapshot["state"] = "UNKNOWN"
+            snapshot["retained_hazard_unknown"] = bool(unknown_faults)
+        if records or unknown:
             snapshot["retained_external_assertion_count"] = len(records)
             snapshot["retained_external_assertions"] = records[:32]
-            snapshot["retained_hazard_unknown"] = unknown
-        heating_faults = {record.fault_id for record in self._heating_assertions.values()}
+        heating_faults = sorted({record.fault_id for record in self._heating_assertions.values()})
         heating_count = sum(fault_manager.retained_assertion_counts(fault_id)["retained_assertions_total"]
                             for fault_id in heating_faults)
-        if heating_count:
+        heating_unknown = any(
+            fault_id in unknown_faults for _, fault_id, _ in HEATING_RULES.values()
+        )
+        if heating_count or heating_unknown:
             if snapshot["state"] in {"FULL", "PARTIAL"}:
                 snapshot["state"] = "UNKNOWN"
             snapshot["retained_heating_assertion_count"] = heating_count
+            snapshot["retained_heating_unknown"] = heating_unknown
+            heating_details = [
+                record for fault_id in heating_faults
+                for record in fault_manager.retained_assertions(fault_id)
+            ][:32]
+            snapshot["retained_heating_assertions"] = heating_details
+            snapshot["retained_heating_assertions_omitted"] = heating_count - len(heating_details)
         return snapshot
 
     def _checkpoint_external_assertion(
@@ -1589,6 +1626,7 @@ class SafetyFunctions(hass.Hass):
             attributes={
                 "attribution": "Managed by SafetyFunction",
                 "description": "Overall safety system state based on fault conditions.",
+                "runtime_id": self.fm.runtime_id,
             },
             icon="mdi:shield-check",
             entity_category="diagnostic",
@@ -1642,6 +1680,7 @@ class SafetyFunctions(hass.Hass):
                     "latched": fault.evaluation.latched,
                     "category": fault.category.value,
                     "fault_id": name,
+                    "runtime_id": self.fm.runtime_id,
                     "contributors": contributors[:64],
                     "contributors_total": len(contributors),
                     "active_contributors": sorted(fault.evaluation.active_contributors)[:64],

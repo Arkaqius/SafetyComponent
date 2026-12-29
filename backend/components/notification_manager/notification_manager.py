@@ -27,7 +27,7 @@ from components.notification_manager.history import (
 from components.notification_manager.local_annunciator import LocalAnnunciator
 from components.notification_manager.mobile_push_provider import MobilePushProvider
 from components.notification_manager.models import (
-    DeliveryDisposition, PendingDelivery, TargetDeliveryResult,
+    DeliveryDisposition, PendingDelivery, TargetDeliveryResult, heating_incident_id,
 )
 from components.notification_manager.presentation import NotificationPresentation
 from components.notification_manager.schema import NotificationConfig
@@ -290,16 +290,17 @@ class NotificationManager:
             self._response_deadlines.pop(fault_tag, None)
         safe_info = self._filter_details(additional_info)
         default_message = self.presentation.default_recommendation(additional_info or {})
+        heating_id = heating_incident_id((additional_info or {}).get("incident_id")) if fault.startswith("Heating") else ""
 
         if fault_status == FaultState.SET:
-            self._set_active_fault(display_name, level, safe_info, fault_tag, default_message)
+            self._set_active_fault(display_name, level, safe_info, fault_tag, default_message, heating_id=heating_id)
             return
         if fault_status == FaultState.CLEARED:
             subject = self.presentation.input_subject(additional_info or {}) or friendly_name or display_name
-            self._resolve_fault(subject, level, safe_info, fault_tag)
+            self._resolve_fault(subject, level, safe_info, fault_tag, heating_id=heating_id)
             return
         if fault_status == FaultState.SHADOWED:
-            self._remove_fault(level, fault_tag)
+            self._remove_fault(level, fault_tag, heating_id=heating_id)
             return
         self.hass_app.log(f"Invalid fault status '{fault_status}'", level="WARNING")
 
@@ -514,6 +515,9 @@ class NotificationManager:
         location = self._get_detail(additional_info, "location")
         if location:
             lines.append(str(location))
+        recovery_evidence = self._get_detail(additional_info, "heating_recovery_evidence")
+        if isinstance(recovery_evidence, str) and recovery_evidence:
+            lines.append(recovery_evidence[:256])
         return "\n".join(lines)
 
     def _set_active_fault(
@@ -523,6 +527,8 @@ class NotificationManager:
         additional_info: dict[str, Any],
         tag: str,
         default_message: str,
+        *,
+        heating_id: str = "",
     ) -> None:
         existing = self.active_notification.get(tag)
         is_new = existing is None
@@ -568,6 +574,8 @@ class NotificationManager:
                 (existing or {}).get("_accepted_content_by_service", {})
             ),
         }
+        if heating_id:
+            record["_heating_incident_id"] = heating_id
         self._refresh_notification_message(record)
         if (
             should_alert
@@ -628,7 +636,11 @@ class NotificationManager:
         level: int,
         additional_info: dict[str, Any],
         tag: str,
+        *,
+        heating_id: str = "",
     ) -> None:
+        prior = self.active_notification.get(tag, {})
+        heating_id = heating_id or heating_incident_id(prior.get("_heating_incident_id"))
         self.active_notification.pop(tag, None)
         self._drop_pending_for_tag(tag)
         self._clear_local(tag)
@@ -639,9 +651,12 @@ class NotificationManager:
                 title=self.localizer.text("notification.title.cleared"),
                 message=self._format_cleared_message(display_name, additional_info),
                 kind="resolved",
+                heating_id=heating_id,
             )
 
-    def _remove_fault(self, level: int, tag: str) -> None:
+    def _remove_fault(self, level: int, tag: str, *, heating_id: str = "") -> None:
+        prior = self.active_notification.get(tag, {})
+        heating_id = heating_id or heating_incident_id(prior.get("_heating_incident_id"))
         self.active_notification.pop(tag, None)
         self._drop_pending_for_tag(tag)
         self._clear_local(tag)
@@ -652,6 +667,7 @@ class NotificationManager:
                 title="",
                 message="clear_notification",
                 kind="clear",
+                heating_id=heating_id,
             )
 
     def _clear_local(self, tag: str) -> None:
@@ -681,11 +697,12 @@ class NotificationManager:
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
     def _queue_delivery(
-        self, *, tag: str, level: int, title: str, message: str, kind: str
+        self, *, tag: str, level: int, title: str, message: str, kind: str, heating_id: str = ""
     ) -> None:
         if level == 4:
             return
         now = self._clock()
+        heating_id = heating_id or heating_incident_id(self.active_notification.get(tag, {}).get("_heating_incident_id"))
         delivery_key = f"{tag}:{'active' if kind in {'new', 'update'} else kind}"
         target_services = tuple(self.mobile_provider.services)
         if kind == "update":
@@ -694,6 +711,7 @@ class NotificationManager:
                 pending_new.level = level
                 pending_new.title = title
                 pending_new.message = message
+                pending_new.heating_incident_id = heating_id
                 pending_new_targets = set(pending_new.target_services)
                 target_services = tuple(
                     service
@@ -723,6 +741,7 @@ class NotificationManager:
                 pending_update.level = level
                 pending_update.title = title
                 pending_update.message = message
+                pending_update.heating_incident_id = heating_id
                 # Changed content must also reach previously successful targets.
                 # Accepted signatures omit only targets already holding this content.
                 pending_update.target_services = target_services
@@ -747,6 +766,7 @@ class NotificationManager:
             next_attempt_at=now + (1 if kind == "update" else 0),
             target_services=target_services,
             incident_id=uuid4().hex,
+            heating_incident_id=heating_id,
         )
         self.pending_deliveries[delivery_key] = delivery
         self._persist_state()

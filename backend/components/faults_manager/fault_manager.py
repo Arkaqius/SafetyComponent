@@ -274,6 +274,7 @@ class FaultManager:
         contributors = self._configured_contributors(fault)
         payload.update(
             fault_id=fault.name,
+            runtime_id=self.runtime_id,
             active=fault.evaluation.active,
             shadowed_by=sorted(fault.evaluation.shadowed_by),
             latched=fault.evaluation.latched,
@@ -470,8 +471,9 @@ class FaultManager:
         # Update symptom registry
         self.symptoms[symptom_id].state = FaultState.SET
         self._retained_indoor_records.pop(symptom_id, None)
+        heating_retired = None
         if not (additional_info or {}).get("restored"):
-            self._retained_heating_records.pop(symptom_id, None)
+            heating_retired = self._retained_heating_records.pop(symptom_id, None)
         if additional_info:
             self._symptom_contexts[symptom_id] = {
                 str(key): str(value) for key, value in additional_info.items()
@@ -479,6 +481,8 @@ class FaultManager:
 
         # Call Related Fault
         self._set_fault(symptom_id, additional_info, diagnostic_evidence)
+        if heating_retired is not None:
+            self.event_bus.publish("heating_retention_changed")
 
     def clear_symptom(self, symptom_id: str, additional_info: dict) -> None:
         """
@@ -502,11 +506,13 @@ class FaultManager:
         # Update symptom registry
         self.symptoms[symptom_id].state = FaultState.CLEARED
         self._retained_indoor_records.pop(symptom_id, None)
-        self._retained_heating_records.pop(symptom_id, None)
+        heating_retired = self._retained_heating_records.pop(symptom_id, None)
         self._symptom_contexts.pop(symptom_id, None)
 
         # Call Related Fault
         self._clear_fault(symptom_id, additional_info)
+        if heating_retired is not None:
+            self.event_bus.publish("heating_retention_changed")
 
     def disable_symptom(self, symptom_id: str, additional_info: dict) -> None:
         """
@@ -1127,7 +1133,7 @@ class FaultManager:
         if not merged_info:
             return additional_info
         return {
-            key: value if key.startswith("response_") else merged_info.get(key, value)
+            key: value if key == "incident_id" or key.startswith("response_") else merged_info.get(key, value)
             for key, value in additional_info.items()
         }
     
@@ -1159,6 +1165,7 @@ class FaultManager:
             highest_fault_level, "warning"
         )
         attributes = {
+            "runtime_id": self.runtime_id,
             "fault_count": len(
                 [
                     fault

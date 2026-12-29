@@ -5,6 +5,7 @@ import ConfigurationObjectEditor from '../components/ConfigurationObjectEditor';
 import ProviderParameterEditor from '../components/ProviderParameterEditor';
 import BatteryDiscovery from '../components/BatteryDiscovery';
 import EntityInput from '../components/EntityInput';
+import HeatingConfigurationFields from '../components/HeatingConfigurationFields';
 import HelpTooltip from '../components/HelpTooltip';
 import { ConfigurationEntityContext } from '../components/configurationEntityContext';
 import { configurationEntityOptions } from '../domain/configurationEntities';
@@ -34,6 +35,7 @@ import {
   type ProviderFieldError,
 } from '../domain/providerConfiguration';
 import { canRestartConfiguration, configurationRestartMessage } from '../domain/configurationRestart';
+import type { SavedHeatingQualification } from '../domain/heatingQualification';
 
 const DEFAULT_NOTIFICATION_URL = '/local_safety_component_dev';
 
@@ -110,6 +112,7 @@ export default function Configuration() {
   const [restartMessage, setRestartMessage] = useState('');
   const [draft, setDraft] = useState<ConfigurationMap | null>(null);
   const [systemDefaults, setSystemDefaults] = useState<ConfigurationMap>({});
+  const [savedHeatingQualification, setSavedHeatingQualification] = useState<SavedHeatingQualification>();
   const [revision, setRevision] = useState('');
   const [setupRequired, setSetupRequired] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -131,6 +134,7 @@ export default function Configuration() {
       );
       setTemplate(document.template_user_config ? newConfiguration(document.template_user_config) : null);
       setSystemDefaults(document.system_defaults ?? {});
+      setSavedHeatingQualification(document.heating_qualification);
       setRevision(document.revision);
       setSetupRequired(document.setup_required);
       setValidationError(document.validation_error ?? null);
@@ -179,6 +183,7 @@ export default function Configuration() {
     try {
       const document = await saveUserConfiguration(draft, revision);
       setDraft(normalizeMonitorConfiguration(document.user_config));
+      setSavedHeatingQualification(document.heating_qualification);
       setRevision(document.revision);
       setSetupRequired(false);
       setValidationError(null);
@@ -780,6 +785,14 @@ export default function Configuration() {
       <section className='panel configuration-section' hidden={page !== 'heating'}>
         <SectionHeader title='Monitoring ogrzewania' description='Włącz monitorowanie ogrzewania dla tej instalacji.' />
         {componentToggle('HeatingSystemMonitorComponent')}
+        {page === 'heating' && (
+          <HeatingConfigurationFields
+            systems={asMap(installation.heating_systems)}
+            saved={savedHeatingQualification}
+            dirty={dirty}
+            update={(path, value) => update(['installation', 'heating_systems', ...path], value)}
+          />
+        )}
       </section>
 
       <section className='panel configuration-section' hidden={page !== 'system-health'}>

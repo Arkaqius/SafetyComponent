@@ -16,6 +16,7 @@ from components.safetycomponents.heating.schema import (
     HeatingDifferentialPolicy,
     HeatingProfile,
 )
+from heating_support import fictional_heating
 from test_heating_monitor import build_component
 from test_heating_output import attach_fault_manager
 from test_heating_rules import config, observations, states, tick
@@ -225,6 +226,77 @@ def test_complete_reviewed_profiles_are_admitted_and_callbacks_registered(
     HeatingConfig.model_validate(selected)
     monitor, _, _, _ = build_component(tmp_path, data(), configuration=selected)
     assert callable(getattr(monitor, RULES[rule][0]))
+
+
+@pytest.mark.parametrize(
+    "alternate,normal,blocking",
+    [(False, "ready", "locked"), (True, "0", "E17")],
+)
+def test_versioned_device_codes_preserve_alarm_on_history_and_unknown(
+    tmp_path, alternate, normal, blocking
+):
+    fixture = fictional_heating(tmp_path / "heating.json", alternate=alternate)
+    installation = fixture.config.systems["Main"]
+    status_entity = installation.inputs["device_status"].entity_id
+    status = fixture.samples[status_entity]
+    profile = fixture.config.profiles[installation.profile]
+    assert profile.device_fault is not None
+    assert profile.device_fault.code_table_revision == ("2" if alternate else "1")
+    monitor, _, events, clock = build_component(
+        tmp_path, fixture.samples, configuration=fixture.config.model_dump()
+    )
+    device_id = "Heating_device_fault_Main"
+    maintenance_id = "Heating_maintenance_Main"
+    supervision_id = "Heating_supervision_loss_Main"
+
+    def observe(count):
+        for _ in range(count):
+            for sample in fixture.samples.values():
+                sample["attributes"]["sample_at"] = clock[0]
+            monitor._tick()
+            clock[0] += 5
+
+    status["state"] = normal
+    observe(2)
+    assert not monitor._latches[device_id].active
+    if not alternate:
+        fixture.samples["sensor.gateway_maintenance_status"]["state"] = "service"
+        observe(2)
+        assert monitor._latches[maintenance_id].active
+        assert not monitor._latches[device_id].active
+
+    status["state"] = blocking
+    observe(2)
+    assert monitor._latches[device_id].active
+    incident = monitor._incidents["HeatingDeviceFault"]
+    for raw, quality in (("last_error", "historical_code"), ("foreign", "unmapped")):
+        status["state"] = raw
+        observe(2)
+        assert monitor._evidence[device_id]["observed_inputs"]["device_status"]["quality"] == quality
+        assert monitor._latches[device_id].active
+        assert monitor._latches[supervision_id].active
+        assert monitor._incidents["HeatingDeviceFault"] == incident
+
+    status["state"] = normal
+    observe(1)
+    assert monitor._latches[device_id].active
+    observe(1)
+    assert not monitor._latches[device_id].active
+    assert next(
+        event["additional_info"]["incident_id"]
+        for event in reversed(events)
+        if event["symptom_id"] == device_id
+    ) == incident
+    if not alternate:
+        assert monitor._latches[maintenance_id].active
+
+
+def test_installation_cannot_remap_a_reviewed_blocking_code(tmp_path):
+    fixture = fictional_heating(tmp_path / "heating.json")
+    selected = fixture.config.model_dump()
+    selected["systems"]["Main"]["inputs"]["device_status"]["value_map"] = {"locked": "clear"}
+    with pytest.raises(ValueError, match="codes belong to the system profile"):
+        HeatingConfig.model_validate(selected)
 
 
 def test_pump_requires_ch_startup_and_shutdown_does_not_heal():
