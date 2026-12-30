@@ -14,6 +14,7 @@ export interface HeatingInputView {
 export interface HeatingRuleView {
   name: string;
   status: string;
+  admission?: string;
   active: boolean;
   informational: boolean;
   reasons: string[];
@@ -151,12 +152,14 @@ export function getHeatingSystems(entities: EntityMap, connected = true): Heatin
         rules: rows(attrs.rules, 13).map(rule => ({
           name: text(rule.label, 'Kontrola ogrzewania'),
           status: available ? text(rule.status, 'UNEVALUABLE') : 'UNEVALUABLE',
+          admission: available ? optionalText(rule.admission) : undefined,
           active: rule.active === true,
           informational: rule.level === 4,
-          reasons:
-            available && Array.isArray(rule.reasons)
+          reasons: !available
+            ? ['Brak bieżących danych']
+            : Array.isArray(rule.reasons)
               ? rule.reasons.slice(0, 32).filter((value): value is string => typeof value === 'string')
-              : ['Brak bieżących danych'],
+              : [],
           contributors: available
             ? rows(rule.contributors, 32).flatMap(contributor => {
                 const id = optionalText(contributor.symptom_id);

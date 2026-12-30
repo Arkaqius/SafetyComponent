@@ -72,7 +72,7 @@ test('generic heating inputs stay readable and retained values lose current stat
   );
   await expect(page.getByRole('heading', { name: 'Kotłownia' })).toBeVisible();
   await expect(page.getByText('35 °C', { exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'Kocioł — zasilanie', exact: true })).toBeVisible();
+  await expect(page.getByText('Kocioł — zasilanie', { exact: true })).toBeVisible();
   await expect(page.getByText('Ocena wstrzymana', { exact: true })).toBeVisible();
   await expect(page.getByText('Brak potrzeby tej kontroli', { exact: true })).toBeVisible();
   await expect(page.getByText('Informacja nadal aktualna', { exact: false })).toBeVisible();

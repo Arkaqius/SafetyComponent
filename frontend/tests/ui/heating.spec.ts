@@ -1,5 +1,73 @@
 import { expect, test } from '@playwright/test';
 
+test('diagnostic coverage puts the working check first and explains the excluded checks', async ({ page }, testInfo) => {
+  await page.route('**/*', route => (new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()));
+  await page.goto('/#/heating');
+  await page.waitForFunction(() => Boolean(window.__safetyHomeMock));
+  await page.evaluate(() => {
+    window.__safetyHomeMock.update({
+      ready: true,
+      connectionStatus: 'connected',
+      entities: {
+        'sensor.safety_coverage_state': { state: 'PARTIAL', attributes: { runtime_id: 'boiler-fixture' } },
+        'sensor.heating_system_main': {
+          state: 'healthy',
+          attributes: {
+            schema_version: 2,
+            runtime_id: 'boiler-fixture',
+            friendly_name: 'Kotłownia',
+            phase_label: 'Nieznana faza pracy',
+            state_label: 'Źródła dostępne',
+            coverage: 'partial',
+            coverage_label: 'Częściowe pokrycie',
+            coverage_paths: { supervision: 'observed', response: 'excluded', delivery: 'evidence_missing' },
+            inputs: [
+              {
+                label: 'Temperatura zasilania',
+                source_name: 'Kocioł — zasilanie',
+                value_label: '35 °C',
+                quality_label: 'Wiek pomiaru niepotwierdzony',
+              },
+              {
+                label: 'Temperatura powrotu',
+                source_name: 'Kocioł — powrót',
+                value_label: '29 °C',
+                quality_label: 'Wiek pomiaru niepotwierdzony',
+              },
+              { label: 'Zasilanie kotła', source_name: 'Moduł kotła', value_label: 'Dostępne', quality_label: 'Tylko dostępność encji' },
+            ],
+            rules: [
+              { label: 'Nadzór źródeł', status: 'PASS', active: false, admission: 'diagnostic_only' },
+              { label: 'Odpowiedź kotła', status: 'DISABLED', active: false, admission: 'excluded' },
+              { label: 'Dostarczanie ciepła', status: 'DISABLED', active: false, admission: 'evidence_missing' },
+            ],
+          },
+        },
+      },
+    });
+  });
+  await expect(page.getByRole('heading', { name: 'Kotłownia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nadzór źródeł' })).toBeVisible();
+  await expect(page.getByText('Prawidłowo', { exact: true })).toBeVisible();
+  await expect(page.getByText('Brak bieżących danych', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Częściowe pokrycie')).toBeVisible();
+  await expect(page.getByText('35 °C', { exact: true })).toBeVisible();
+  const disclosure = page.getByText('Kontrole poza bieżącym nadzorem (2)');
+  const excluded = page.locator('details').filter({ has: disclosure });
+  await expect(excluded.getByText('Odpowiedź kotła', { exact: true })).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath('heating-operator.png'), fullPage: true });
+
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  await expect(excluded.getByText('Wyłączona w wybranym profilu')).toBeVisible();
+  await expect(excluded.getByText('Brakuje kwalifikacji źródeł')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Otwórz konfigurację ogrzewania' })).toHaveAttribute(
+    'href',
+    '#/configuration/components/heating'
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test('a retained heating alarm opens only its notification attempts', async ({ page }) => {
   const incident = '00112233-4455-6677-8899-aabbccddeeff';
   await page.route('**/*', route => (new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()));
