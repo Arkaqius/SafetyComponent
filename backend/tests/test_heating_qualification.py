@@ -1,5 +1,8 @@
 """Saved-source qualification is bounded and distinct from applied monitoring."""
 
+import json
+from copy import deepcopy
+
 import pytest
 from pydantic import ValidationError
 
@@ -104,3 +107,91 @@ def test_qualification_has_independent_record_text_and_utf8_bounds():
         evidence["producer_ref"] = "ż" * 512
     with pytest.raises(ValidationError, match="128 KiB"):
         HeatingQualification.model_validate(record)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schema_version", 2),
+        ("schema_version", True),
+        ("equipment_ref", ""),
+        ("policy_fingerprint", "a" * 63),
+        ("policy_fingerprint", "A" * 64),
+        ("reviewed_at", "2026-01-30T12:00:00"),
+        ("reviewed_at", "2026-01-30T12:00:00+01:00"),
+        ("bindings", {}),
+    ],
+)
+def test_qualification_rejects_unreviewable_metadata(field, value):
+    record = qualification_record()
+    record[field] = value
+    with pytest.raises(ValidationError):
+        HeatingQualification.model_validate(record)
+
+
+@pytest.mark.parametrize("cadence", [0, -1, float("inf"), float("nan")])
+def test_qualification_requires_positive_finite_reviewed_cadence(cadence):
+    record = qualification_record()
+    next(iter(record["bindings"].values()))["cadence_bound_seconds"] = cadence
+    with pytest.raises(ValidationError, match="cadence_bound_seconds"):
+        HeatingQualification.model_validate(record)
+
+
+def test_qualification_utf8_budget_accepts_exact_limit_and_rejects_one_byte_over():
+    record = qualification_record()
+    record["equipment_ref"] = "ż" + record["equipment_ref"][1:]
+    limit = 128 * 1024
+    baseline = HeatingQualification.model_validate(record).model_dump_json()
+    remaining = limit - len(baseline.encode("utf-8"))
+    fields = ("producer_ref", "independence_basis")
+    for evidence in record["bindings"].values():
+        for field in fields:
+            extra = min(remaining, 512 - len(evidence[field]))
+            evidence[field] += "x" * extra
+            remaining -= extra
+        if not remaining:
+            break
+    assert remaining == 0
+    exact = HeatingQualification.model_validate(record).model_dump_json()
+    assert len(exact.encode("utf-8")) == limit
+    next(iter(record["bindings"].values()))["meaning"] += "x"
+    with pytest.raises(ValidationError, match="128 KiB"):
+        HeatingQualification.model_validate(record)
+
+
+@pytest.mark.parametrize("evidence_role", ["missing", "rooms.Other.room_temperature"])
+def test_qualification_requires_a_current_matching_role(tmp_path, evidence_role):
+    raw = config(tmp_path, "R04")
+    record = qualification_record()
+    record["bindings"] = {evidence_role: next(iter(record["bindings"].values()))}
+    raw["systems"]["Main"]["qualification"] = record
+    with pytest.raises(ValidationError, match="unmapped role"):
+        HeatingConfig.model_validate(raw)
+
+
+def test_saved_qualification_caps_systems_rules_and_utf8_metadata(tmp_path):
+    raw = config(tmp_path, "R03")
+    raw["maximum_systems"] = 16
+    system = raw.pop("systems")["Main"]
+    sources = {f"Boiler{index:02}": deepcopy(system) for index in range(17)}
+    metadata = saved_heating_qualification(raw, sources, enabled=True)
+    assert metadata["system_total"] == 17 and metadata["truncated"] is True
+    assert len(metadata["systems"]) == 16
+    assert all(len(entry["rules"]) == 13 for entry in metadata["systems"].values())
+
+    room = {
+        "friendly_name": "Fixture room",
+        "inputs": {
+            role: system["inputs"][role]
+            for role in ("room_temperature", "target_temperature", "heating_permitted")
+        },
+    }
+    for selected in sources.values():
+        selected["rooms"] = {
+            f"Room{index:02}WithAStableLengthyReference": deepcopy(room)
+            for index in range(32)
+        }
+    bounded = saved_heating_qualification(raw, sources, enabled=True)
+    assert 0 < len(bounded["systems"]) < 16
+    assert bounded["truncated"] is True
+    assert len(json.dumps(bounded, ensure_ascii=False).encode("utf-8")) <= 64 * 1024
