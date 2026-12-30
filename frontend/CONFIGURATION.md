@@ -195,6 +195,9 @@ po przypisaniu rzeczywistych źródeł. Każde wejście wybiera encję, opcjonal
 atrybut i mapowanie surowych stanów, np. `on`/`off` na wartości logiczne.
 Profil diagnostyczny jest niezależny od producenta. Kontrole R02 i R13 korzystają
 z wersjonowanych tabel kodów producenta i modelu przypisanych w profilu systemowym.
+Każda instalacja przypisuje własne encje HA do tych samych ról, np.
+`flow_temperature` dla temperatury czynnika na zasilaniu. Monitor przelicza
+jednostki przed oceną. [Katalog sygnałów i przykładowe mapowania](<../docs/features/Heating Input Provenance.md#map-the-boiler-to-semantic-signals>).
 
 Widok **Monitoring ogrzewania** pokazuje zapisaną kwalifikację oddzielnie od bieżącego nadzoru. Opcjonalny wpis `qualification` wiąże profil z odciskiem sprawdzonej polityki, datą przeglądu w UTC i odwołaniem do urządzenia. Dla źródła z oryginalnym czasem próbki wpis obejmuje znaczenie, maksymalny odstęp próbek i uzasadnienie niezależności. Zapisany wpis nie zastępuje odbioru instalacji.
 

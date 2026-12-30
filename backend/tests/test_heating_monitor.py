@@ -141,6 +141,23 @@ def test_no_implicit_truth_or_unmapped_states():
     )
 
 
+@pytest.mark.parametrize("attribute", [None, "delay_reason"])
+def test_native_none_is_an_explicit_no_inhibition_observation(attribute):
+    reader = HeatingInputReader(
+        lambda _: {
+            "state": "online" if attribute else "none",
+            "attributes": {"sample_at": 100, "delay_reason": "none"},
+        }
+    )
+    result = reader.read(
+        "inhibition_reason",
+        binding(attribute=attribute, freshness="source_timestamp", observed_at_attribute="sample_at"),
+        100,
+    )
+    assert result.qualified
+    assert result.value == "none"
+
+
 def test_invalid_attribute_container_is_not_replaced_with_entity_state():
     result = HeatingInputReader(lambda _: {"state": "20", "attributes": []}).read(
         "flow_temperature", binding(attribute="temperature", unit="°C"), 100
@@ -326,6 +343,32 @@ def test_fictional_equipment_contracts_reach_the_same_heating_decisions(tmp_path
         cases.append({
             event["symptom_id"] for event in events if event["state"] == FaultState.SET
         })
+        response = "Heating_no_response_Main"
+        observed = monitor._evidence[response]["observed_inputs"]
+        for role, expected in {
+            "flow_temperature": 25,
+            "requested_flow_temperature": 45,
+        }.items():
+            assert observed[role]["quality"] == "valid"
+            assert observed[role]["value"] == pytest.approx(expected)
+        assert observed["heat_request"]["value"] is True
+        assert observed["boiler_active"]["value"] is False
+
+        boiler = fixture.config.systems["Main"].inputs["boiler_active"].entity_id
+        fixture.samples[boiler]["state"] = "1" if alternate else "on"
+        clock[0] = fixture.clock.wall
+        fixture.stamp()
+        fixture.samples[boiler]["attributes"]["sample_at"] -= 15
+        monitor._tick()
+        assert monitor._evidence[response]["observed_inputs"]["boiler_active"]["quality"] == "stale"
+        assert monitor._latches[response].active
+
+        for _ in range(3):
+            fixture.clock.advance(5)
+            clock[0] = fixture.clock.wall
+            fixture.stamp()
+            monitor._tick()
+        assert not monitor._latches[response].active
         assert all(
             call.args[0] in {"mqtt/publish", "notify/fixture"}
             for call in fixture.actions.call_args_list
