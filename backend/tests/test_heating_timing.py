@@ -9,11 +9,14 @@ from build_app_config import (
     compile_config,
     load_mapping,
 )
+from components.core.snapshot_writer import SnapshotWriter
+from components.safetycomponents.heating.assertion_store import HeatingCheckpointWriter
 from components.safetycomponents.heating.rules import HeatingRuleEngine
 from components.safetycomponents.heating.schema import HeatingConfig
 from test_heating_additional_rules import configuration as thermal_configuration
 from test_heating_additional_rules import data as thermal_data
 from test_heating_monitor import build_component
+from test_heating_persistence_lifecycle import ControlledHeatingExecutor
 from test_heating_rules import config, evaluate, profile, tick
 
 
@@ -29,6 +32,26 @@ def test_source_supervision_reserves_both_reconciliations(tmp_path, maximum_age)
     else:
         with pytest.raises(ValueError, match="60-second source budget"):
             HeatingConfig.model_validate(selected)
+
+
+def test_checkpoint_acknowledgement_budget_expires_at_the_confirmation_tick():
+    executor = ControlledHeatingExecutor()
+    writer = HeatingCheckpointWriter(SnapshotWriter(executor), lambda snapshot: None)
+    receipts = {"heating": ("incident", "attempt")}
+    writer.submit({"version": 1}, receipts, now=100)
+
+    writer.observe(now=104.999, allowance=5)
+    assert writer.error is None
+    assert not writer.acknowledges("heating", receipts["heating"])
+
+    writer.observe(now=105, allowance=5)
+    assert writer.error == "checkpoint_ack_timeout"
+    assert not writer.acknowledges("heating", receipts["heating"])
+
+    executor.finish()
+    writer.observe(now=110, allowance=5)
+    assert writer.error is None
+    assert writer.acknowledges("heating", receipts["heating"])
 
 
 @pytest.mark.parametrize("allowance", [1744, 1745])
