@@ -1,0 +1,67 @@
+[DOCUMENT]
+TITLE: Heating Monitoring 003 design decisions
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: ADR
+  FIELDS:
+  - TITLE: UID
+    TYPE: String
+    REQUIRED: True
+  - TITLE: TITLE
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONTEXT
+    TYPE: String
+    REQUIRED: True
+  - TITLE: DECISION
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONSEQUENCES
+    TYPE: String
+    REQUIRED: True
+  RELATIONS:
+  - TYPE: Parent
+    ROLE: Addresses
+
+[ADR]
+UID: HSM003-ADR-001
+TITLE: Restore retained heating incidents before fault publication
+CONTEXT: The enabled component owns current observations, while a saved active incident can outlive a rule, room or installation binding. Component-owned restore cannot handle component disablement.
+DECISION: Restore validated heating assertions through the startup owner and FaultManager before initial fault and system publication. Use stable rule and fault identities and bind retained contributors to their original evidence contract. Use the existing indoor and external retained-assertion paths as integration precedents.
+CONSEQUENCES: A replacement binding can contribute new observations without clearing a different retained incident. Qualification tests cover removal, replacement, legacy snapshots and configuration disablement. Startup restores evidence without replaying responses.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SW-007
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: HSM003-SW-009
+  ROLE: Addresses
+
+[ADR]
+UID: HSM003-ADR-002
+TITLE: Bound persistence sequencing and qualify clear acknowledgements
+CONTEXT: A failed state write must preserve active danger, while extended storage waiting can delay evaluation or notification.
+DECISION: Reuse the shared SnapshotWriter for bounded in-flight and coalesced pending work behind a heating state coordinator. Keep new positive detections in memory and publish with storage degradation if the write fails or exceeds the allocated allowance. Match an acknowledged clear to the current generation, incident and qualified recovery evidence.
+CONSEQUENCES: Keep the existing atomic SQLite storage boundary. Verify delayed completion, stale clear acknowledgement, old checkpoint migration and continued evaluation of other mechanisms. Include acknowledgement waiting in the allocated decision time.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SW-008
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: HSM003-SYS-002
+  ROLE: Addresses
+
+[ADR]
+UID: HSM003-ADR-003
+TITLE: Separate applied diagnostics from saved qualification
+CONTEXT: The saved profile can differ from applied monitoring. An unavailable installation entity can coexist with retained active danger.
+DECISION: Publish applied evidence from evaluation and restoration through stable fault and heating sensor identities. Keep saved binding qualification in the existing configuration interface. Validate diagnostic schema and runtime identity at the presentation boundary before showing current coverage.
+CONSEQUENCES: Retain diagnostic-only compatibility and separate saved configuration from current coverage. Verify bounded evidence, EN/PL/DE runtime semantics and active danger when an installation entity is absent or stale.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SW-003
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: HSM003-SW-011
+  ROLE: Addresses

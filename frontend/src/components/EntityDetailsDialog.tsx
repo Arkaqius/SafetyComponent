@@ -15,18 +15,22 @@ import {
   type StatusTone,
 } from '../domain/safety';
 import { useEntityHistory } from '../hooks/useEntityHistory';
+import { useNotificationHistory } from '../hooks/useNotificationHistory';
+import { NOTIFICATION_HISTORY_ENTITY_ID } from '../domain/notificationHistory';
 import Icon from './Icon';
 import StatusBadge from './StatusBadge';
 import ModalDialog from './ModalDialog';
 import { historySegments, type HistoryPoint } from '../domain/history';
 import { publicRecoveryAttributes } from '../domain/recoveryConfirmation';
 import RecoveryActionCard from './RecoveryActionCard';
+import NotificationHistory from './NotificationHistory';
 
 type HistoryHours = 6 | 24 | 72 | 168;
 
 interface EntityDetailsDialogProps {
   entities: EntityMap;
   entityId: string | null;
+  heatingIncidentId?: string;
   onClose: () => void;
 }
 
@@ -37,7 +41,7 @@ interface HistorySegment {
   tone: StatusTone;
 }
 
-export default function EntityDetailsDialog({ entities, entityId, onClose }: EntityDetailsDialogProps) {
+export default function EntityDetailsDialog({ entities, entityId, heatingIncidentId, onClose }: EntityDetailsDialogProps) {
   const [hours, setHours] = useState<HistoryHours>(24);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const entity = entityId ? entities[entityId] : undefined;
@@ -111,6 +115,9 @@ export default function EntityDetailsDialog({ entities, entityId, onClose }: Ent
           </div>
         </dl>
 
+        {heatingIncidentId && (
+          <HeatingNotificationAttempts incidentId={heatingIncidentId} entity={entities[NOTIFICATION_HISTORY_ENTITY_ID]} />
+        )}
         <section className='entity-dialog-history'>
           <div className='entity-dialog-section-header'>
             <div>
@@ -203,6 +210,14 @@ export default function EntityDetailsDialog({ entities, entityId, onClose }: Ent
         </details>
       </div>
     </ModalDialog>
+  );
+}
+
+function HeatingNotificationAttempts({ incidentId, entity }: { incidentId: string; entity?: EntitySnapshot }) {
+  const history = useNotificationHistory(entity);
+  const entries = history.entries.filter(entry => entry.heating_incident_id === incidentId);
+  return (
+    <NotificationHistory entries={entries} total={entries.length} status={history.status} onRefresh={history.refresh} initialResult='all' />
   );
 }
 

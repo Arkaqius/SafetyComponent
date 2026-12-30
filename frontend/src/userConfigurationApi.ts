@@ -1,4 +1,5 @@
 import { MOCK_MODE } from './config';
+import { decodeHeatingQualification, type SavedHeatingQualification } from './domain/heatingQualification';
 import { validateExternalTimingDraft } from './components/configurationFieldSchemas';
 import {
   decodeProviderCatalogue,
@@ -13,6 +14,7 @@ export interface UserConfigurationDocument {
   user_config: ConfigurationMap;
   template_user_config?: ConfigurationMap;
   system_defaults?: ConfigurationMap;
+  heating_qualification?: SavedHeatingQualification;
   revision: string;
   restart_required: boolean;
   setup_required: boolean;
@@ -211,7 +213,7 @@ let nextMockError: { error: string; message: string; field_errors?: unknown; sta
 if (MOCK_MODE && typeof window !== 'undefined') {
   const seed = window.__safetyHomeConfigurationSeed as UserConfigurationDocument | undefined;
   if (seed && typeof seed.revision === 'string' && seed.user_config && typeof seed.user_config === 'object')
-    mockDocument = structuredClone(seed);
+    mockDocument = { ...structuredClone(seed), heating_qualification: decodeHeatingQualification(seed.heating_qualification) };
   window.__safetyHomeConfigurationMock = {
     snapshot: () => structuredClone(mockDocument),
     replace: document => {
@@ -325,5 +327,5 @@ async function requestConfiguration(url: string, init: RequestInit): Promise<Use
   if (!body.user_config || typeof body.revision !== 'string') {
     throw new Error('API zwróciło nieprawidłowy dokument konfiguracji');
   }
-  return body;
+  return { ...body, heating_qualification: decodeHeatingQualification(body.heating_qualification) };
 }

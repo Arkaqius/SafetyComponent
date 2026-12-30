@@ -22,6 +22,7 @@ export interface NotificationEntry {
   service: string;
   result: 'accepted_by_home_assistant' | 'failed';
   deadline_missed: boolean;
+  heating_incident_id?: string;
 }
 
 export interface NotificationHistoryPage {
@@ -139,6 +140,8 @@ function isNotificationEntry(value: unknown): value is NotificationEntry {
     ['accepted_by_home_assistant', 'failed'].includes(String(entry.result)) &&
     typeof entry.deadline_missed === 'boolean' &&
     typeof entry.text_truncated === 'boolean' &&
+    (entry.heating_incident_id === undefined ||
+      (typeof entry.heating_incident_id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.heating_incident_id))) &&
     Number.isFinite(Date.parse(String(entry.created_at))) &&
     Number.isFinite(Date.parse(String(entry.attempted_at)))
   );

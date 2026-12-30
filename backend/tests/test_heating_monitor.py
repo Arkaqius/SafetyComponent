@@ -25,6 +25,7 @@ from components.safetycomponents.heating.schema import (
     HeatingInput,
     HeatingProfile,
 )
+from heating_support import fictional_heating, reviewed_heating_configuration
 
 
 def binding(entity="sensor.any_source", **overrides):
@@ -138,6 +139,23 @@ def test_no_implicit_truth_or_unmapped_states():
         reader.read("boiler_state", binding(value_map={"off": "idle"}), 100).quality
         == "unmapped"
     )
+
+
+@pytest.mark.parametrize("attribute", [None, "delay_reason"])
+def test_native_none_is_an_explicit_no_inhibition_observation(attribute):
+    reader = HeatingInputReader(
+        lambda _: {
+            "state": "online" if attribute else "none",
+            "attributes": {"sample_at": 100, "delay_reason": "none"},
+        }
+    )
+    result = reader.read(
+        "inhibition_reason",
+        binding(attribute=attribute, freshness="source_timestamp", observed_at_attribute="sample_at"),
+        100,
+    )
+    assert result.qualified
+    assert result.value == "none"
 
 
 def test_invalid_attribute_container_is_not_replaced_with_entity_state():
@@ -264,7 +282,7 @@ def test_unqualified_safety_paths_cannot_be_activated_by_configuration(rule):
         HeatingProfile(enabled_rules=["R01", rule], provenance="test")
 
 
-def build_component(tmp_path, states, *, initial=100, configuration=None):
+def build_component(tmp_path, states, *, initial=100, configuration=None, commissioned=True):
     app = MagicMock()
     app.localizer = Localizer({"language": "pl"})
     app.state_database = SqliteStateDatabase(tmp_path / "state.sqlite3")
@@ -296,6 +314,8 @@ def build_component(tmp_path, states, *, initial=100, configuration=None):
         },
     }
     config = configuration or config
+    if commissioned:
+        config = reviewed_heating_configuration(config)
     symptoms, _ = monitor.get_symptoms_data({monitor.component_name: monitor}, config)
     for symptom in symptoms.values():
         assert monitor.init_safety_mechanism(
@@ -303,6 +323,60 @@ def build_component(tmp_path, states, *, initial=100, configuration=None):
         )
         monitor.enable_safety_mechanism(symptom.name, SMState.ENABLED)
     return monitor, app, events, clock
+
+
+def test_fictional_equipment_contracts_reach_the_same_heating_decisions(tmp_path):
+    cases = []
+    for alternate in (False, True):
+        path = tmp_path / str(alternate)
+        path.mkdir()
+        fixture = fictional_heating(path / "legacy.json", alternate=alternate)
+        monitor, app, events, clock = build_component(
+            path, fixture.samples, configuration=fixture.config.model_dump()
+        )
+        app.call_service = fixture.actions
+        for _ in range(5):
+            clock[0] = fixture.clock.wall
+            fixture.stamp()
+            monitor._tick()
+            fixture.clock.advance(5)
+        cases.append({
+            event["symptom_id"] for event in events if event["state"] == FaultState.SET
+        })
+        response = "Heating_no_response_Main"
+        observed = monitor._evidence[response]["observed_inputs"]
+        for role, expected in {
+            "flow_temperature": 25,
+            "requested_flow_temperature": 45,
+        }.items():
+            assert observed[role]["quality"] == "valid"
+            assert observed[role]["value"] == pytest.approx(expected)
+        assert observed["heat_request"]["value"] is True
+        assert observed["boiler_active"]["value"] is False
+
+        boiler = fixture.config.systems["Main"].inputs["boiler_active"].entity_id
+        fixture.samples[boiler]["state"] = "1" if alternate else "on"
+        clock[0] = fixture.clock.wall
+        fixture.stamp()
+        fixture.samples[boiler]["attributes"]["sample_at"] -= 15
+        monitor._tick()
+        assert monitor._evidence[response]["observed_inputs"]["boiler_active"]["quality"] == "stale"
+        assert monitor._latches[response].active
+
+        for _ in range(3):
+            fixture.clock.advance(5)
+            clock[0] = fixture.clock.wall
+            fixture.stamp()
+            monitor._tick()
+        assert not monitor._latches[response].active
+        assert all(
+            call.args[0] in {"mqtt/publish", "notify/fixture"}
+            for call in fixture.actions.call_args_list
+        )
+        assert ("Heating_maintenance_Main" in monitor._latches) is (not alternate)
+    assert cases[0] == cases[1] == {
+        "Heating_device_fault_Main", "Heating_no_response_Main",
+    }
 
 
 def test_two_causes_need_positive_recovery_and_restart_preserves_activation(tmp_path):

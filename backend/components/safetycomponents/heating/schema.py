@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+import hashlib
+import json
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
@@ -11,6 +14,7 @@ from components.core.pydantic_utils import StrictBaseModel
 
 COMPONENT_NAME = "HeatingSystemMonitorComponent"
 MAX_POWER_PERCENT = 200.0
+MIN_NOTIFICATION_ACCEPTANCE_SECONDS = 30
 RuleKey = Literal[
     "R01",
     "R02",
@@ -86,6 +90,18 @@ class HeatingStatusPolicy(HeatingModel):
     evidence_reference: str = Field(min_length=1)
     failure_seconds: int = Field(ge=0, le=1800)
     recovery_seconds: int = Field(ge=1, le=3600)
+
+
+class HeatingDeviceCodePolicy(HeatingStatusPolicy):
+    """Classify source codes for one reviewed equipment model and revision."""
+
+    manufacturer: str = Field(min_length=1, max_length=128)
+    model: str = Field(min_length=1, max_length=128)
+    code_table_revision: str = Field(min_length=1, max_length=128)
+    codes: dict[
+        Annotated[str, Field(min_length=1, max_length=96)],
+        Literal["clear", "fault", "maintenance", "historical"],
+    ] = Field(min_length=2, max_length=256)
 
 
 class HeatingDemandPolicy(HeatingStatusPolicy):
@@ -517,6 +533,50 @@ class HeatingRoom(HeatingModel):
     ]
 
 
+EvidenceText = Annotated[str, Field(min_length=1, max_length=512, pattern=r"\S")]
+
+
+class HeatingBindingEvidence(HeatingModel):
+    """Reference reviewed producer semantics for one configured input."""
+
+    producer_ref: EvidenceText
+    meaning: EvidenceText
+    cadence_bound_seconds: float = Field(gt=0, allow_inf_nan=False)
+    independence_basis: EvidenceText
+    topology_basis: EvidenceText | None = None
+
+
+class HeatingQualification(HeatingModel):
+    """Installation-owned evidence references tied to one reviewed system policy."""
+
+    schema_version: Literal[1] = 1
+    equipment_ref: EvidenceText
+    policy_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reviewed_at: str = Field(max_length=40)
+    bindings: dict[str, HeatingBindingEvidence] = Field(min_length=1, max_length=192)
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _version(cls, value: int) -> int:
+        if type(value) is not int:
+            raise ValueError("Heating qualification schema version must be an integer")
+        return value
+
+    @field_validator("reviewed_at")
+    @classmethod
+    def _reviewed_utc(cls, value: str) -> str:
+        reviewed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if reviewed.utcoffset() != timedelta(0) or "T" not in value:
+            raise ValueError("Heating qualification review time must be in UTC")
+        return value
+
+    @model_validator(mode="after")
+    def _bounded(self) -> HeatingQualification:
+        if len(self.model_dump_json().encode("utf-8")) > 128 * 1024:
+            raise ValueError("Heating qualification exceeds 128 KiB")
+        return self
+
+
 class HeatingInstallation(HeatingModel):
     """A selected installation; an empty registry creates no default system."""
 
@@ -524,6 +584,17 @@ class HeatingInstallation(HeatingModel):
     profile: str = "Diagnostic"
     inputs: dict[SignalRole, HeatingInput] = Field(min_length=1, max_length=32)
     rooms: dict[str, HeatingRoom] = Field(default_factory=dict, max_length=32)
+    qualification: HeatingQualification | None = None
+
+    def evidence_inputs(self) -> dict[str, HeatingInput]:
+        """Resolve public evidence keys for installation and room bindings."""
+        return {
+            **{str(role): binding for role, binding in self.inputs.items()},
+            **{
+                f"rooms.{room}.{role}": binding
+                for room, values in self.rooms.items() for role, binding in values.inputs.items()
+            },
+        }
 
     @model_validator(mode="after")
     def _stable_rooms(self) -> HeatingInstallation:
@@ -534,17 +605,28 @@ class HeatingInstallation(HeatingModel):
             raise ValueError("room keys must be stable alphanumeric identifiers")
         if len({key.lower() for key in self.rooms}) != len(self.rooms):
             raise ValueError("room keys collide after normalization")
+        if self.qualification is not None:
+            available = self.evidence_inputs()
+            for key, evidence in self.qualification.bindings.items():
+                reviewed_binding = available.get(key)
+                if reviewed_binding is None:
+                    raise ValueError(f"Heating qualification references unmapped role {key}")
+                if (
+                    reviewed_binding.freshness != "source_timestamp"
+                    or evidence.cadence_bound_seconds > reviewed_binding.max_age_seconds
+                ):
+                    raise ValueError(f"Heating qualification requires original observations within the age bound for {key}")
         return self
 
 
 class HeatingProfile(HeatingModel):
     """System-owned qualification of diagnostic input supervision."""
 
-    enabled_rules: list[RuleKey] = Field(default_factory=lambda: ["R01"])
+    enabled_rules: list[RuleKey] = Field(default=["R01"])
     provenance: str = Field(min_length=1)
     failure_seconds: int = Field(default=5, ge=0, le=1800)
     recovery_seconds: int = Field(default=60, ge=1, le=3600)
-    device_fault: HeatingStatusPolicy | None = None
+    device_fault: HeatingDeviceCodePolicy | None = None
     missing_demand: HeatingDemandPolicy | None = None
     no_response: HeatingResponsePolicy | None = None
     flow_rise: HeatingRisePolicy | None = None
@@ -555,7 +637,7 @@ class HeatingProfile(HeatingModel):
     mode_temperature: HeatingModeTemperaturePolicy | None = None
     absolute_temperature: HeatingAbsoluteTemperaturePolicy | None = None
     cycling: HeatingCyclingPolicy | None = None
-    maintenance: HeatingStatusPolicy | None = None
+    maintenance: HeatingDeviceCodePolicy | None = None
 
     @model_validator(mode="after")
     def _admission(self) -> HeatingProfile:
@@ -568,6 +650,16 @@ class HeatingProfile(HeatingModel):
                 raise ValueError(
                     f"{rule} enablement and its reviewed {field} policy must agree"
                 )
+        for policy, active in ((self.device_fault, "fault"), (self.maintenance, "maintenance")):
+            if policy is not None:
+                kinds = set(policy.codes.values())
+                if kinds - {"clear", active, "historical"} or not {"clear", active} <= kinds:
+                    raise ValueError(f"{active} code table requires explicit clear and {active} codes")
+        if self.device_fault and self.maintenance and (
+            self.device_fault.manufacturer,
+            self.device_fault.model,
+        ) != (self.maintenance.manufacturer, self.maintenance.model):
+            raise ValueError("device fault and maintenance codes must describe the same equipment")
         if self.mode_temperature and self.absolute_temperature:
             mode, absolute = self.mode_temperature, self.absolute_temperature
             if mode.allocation != absolute.allocation:
@@ -589,6 +681,11 @@ class HeatingProfile(HeatingModel):
         field = RULE_POLICY_FIELDS.get(rule)
         return getattr(self, field) if field else None
 
+    def policy_fingerprint(self) -> str:
+        """Bind installation evidence to the exact calibrated policy."""
+        encoded = json.dumps(self.model_dump(mode="json"), sort_keys=True, allow_nan=False).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
 
 class HeatingCalibration(HeatingModel):
     """Bounded evaluation and persistence policy for all heating systems."""
@@ -609,6 +706,14 @@ class HeatingCalibration(HeatingModel):
 class HeatingConfig(HeatingCalibration):
     """Compiled runtime policy and installation registry."""
 
+    notification_acceptance_seconds: int = Field(
+        default=MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+        ge=MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+    )
+    thermal_notification_acceptance_seconds: int = Field(
+        default=MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+        ge=MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+    )
     systems: dict[str, HeatingInstallation] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -621,9 +726,17 @@ class HeatingConfig(HeatingCalibration):
             )
         if len({key.lower() for key in self.systems}) != len(self.systems):
             raise ValueError("heating installation keys collide after normalization")
+        source_contracts: dict[tuple[str, str | None], HeatingInput] = {}
         for system in self.systems.values():
             if system.profile not in self.profiles:
                 raise ValueError("unknown heating profile")
+            for binding in system.evidence_inputs().values():
+                selector = (binding.entity_id, binding.attribute)
+                existing = source_contracts.setdefault(selector, binding)
+                if existing != binding:
+                    raise ValueError(
+                        f"conflicting heating source contracts for {binding.entity_id}"
+                    )
             if not any(
                 not binding.shared_temperature for binding in system.inputs.values()
             ) and not any(
@@ -633,18 +746,21 @@ class HeatingConfig(HeatingCalibration):
             ):
                 raise ValueError("R01 requires at least one component-owned input")
             profile = self.profiles[system.profile]
+            qualification = system.qualification
+            if qualification is not None and qualification.policy_fingerprint != profile.policy_fingerprint():
+                raise ValueError("Heating qualification policy fingerprint no longer matches the selected profile")
             for rule in profile.enabled_rules:
                 if rule == "R01":
                     continue
                 policy = profile.rule_policy(rule)
                 assert policy is not None
                 required = required_inputs(rule, policy)
-                room_maps: list[HeatingRoom | None] = (
-                    list(system.rooms.values())
+                room_maps: list[tuple[str, HeatingRoom | None]] = (
+                    list(system.rooms.items())
                     if rule in {"R03", "R09"} and system.rooms
-                    else [None]
+                    else [("", None)]
                 )
-                for room in room_maps:
+                for room_key, room in room_maps:
                     bindings: dict[str, HeatingInput] = {
                         str(role): binding for role, binding in system.inputs.items()
                     }
@@ -663,6 +779,8 @@ class HeatingConfig(HeatingCalibration):
                     selected = [bindings[role] for role in required]
                     for role in required:
                         binding = bindings[role]
+                        if isinstance(policy, HeatingDeviceCodePolicy) and binding.value_map:
+                            raise ValueError(f"{rule}/{role} codes belong to the system profile")
                         kind = "intent" if role in INTENT_ROLES else "measurement"
                         if (
                             binding.freshness != "source_timestamp"
@@ -671,6 +789,13 @@ class HeatingConfig(HeatingCalibration):
                             raise ValueError(
                                 f"{rule}/{role} requires fresh original {kind} observations"
                             )
+                        if qualification is not None:
+                            key = f"rooms.{room_key}.{role}" if room and role in room.inputs else role
+                            evidence = qualification.bindings.get(key)
+                            if evidence is None:
+                                raise ValueError(f"{rule} is missing heating qualification evidence for {key}")
+                            if rule in {"R07", "R08", "R09"} and role in {"pump_active", "heat_delivery_active"} and not evidence.topology_basis:
+                                raise ValueError(f"{rule} is missing heating topology evidence for {key}")
                     if rule == "R03" and any(
                         bindings[role].independence_group
                         == bindings["heat_request"].independence_group
@@ -684,8 +809,9 @@ class HeatingConfig(HeatingCalibration):
                             "R03 requires independently sourced room need and permission"
                         )
                     maximum_age = max(binding.max_age_seconds for binding in selected)
-                    latency = (
-                        maximum_age + 2 * self.evaluation_interval_seconds + 1 + 30
+                    latency = maximum_age + decision_reserve_seconds(
+                        self.evaluation_interval_seconds,
+                        self.notification_acceptance_seconds,
                     )
                     if (
                         rule
@@ -714,7 +840,9 @@ class HeatingConfig(HeatingCalibration):
                             + policy.maximum_inhibition_seconds
                         )
                         if (
-                            latency + allowance + policy.failure_seconds
+                            latency + allowance + max(
+                                policy.failure_seconds, profile.failure_seconds
+                            )
                             > policy.maximum_unresolved_seconds
                         ):
                             raise ValueError(
@@ -794,4 +922,16 @@ class HeatingConfig(HeatingCalibration):
                             raise ValueError(
                                 "thermal detection exceeds the equipment allocation"
                             )
+                        if (
+                            self.thermal_notification_acceptance_seconds
+                            > policy.allocation.notification_budget_seconds
+                        ):
+                            raise ValueError(
+                                "thermal notification exceeds the equipment allocation"
+                            )
         return self
+
+
+def decision_reserve_seconds(interval: int, notification: int) -> int:
+    """Reserve entry and confirmation reconciliations, decision and HA acceptance."""
+    return 2 * interval + 1 + notification

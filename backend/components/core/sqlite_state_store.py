@@ -371,6 +371,81 @@ class SqliteStateStore:
             with self.database.write_transaction(connection, namespace=self.name):
                 self._write(connection, sections)
 
+    def load_linked(
+        self, companion: SqliteStateStore
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Read both namespaces in one transaction without importing either one."""
+        self._validate_companion(companion)
+        with self.database.connect() as connection, connection:
+            connection.execute("BEGIN")
+            present = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM stores WHERE name IN (?, ?)",
+                    (self.name, companion.name),
+                )
+            }
+            return (
+                self._read(connection) if self.name in present else None,
+                companion._read(connection) if companion.name in present else None,
+            )
+
+    def load_committed(self) -> dict[str, Any] | None:
+        """Read an existing namespace without importing legacy state."""
+        with self.database.connect() as connection, connection:
+            connection.execute("BEGIN")
+            exists = connection.execute(
+                "SELECT 1 FROM stores WHERE name=?", (self.name,)
+            ).fetchone()
+            return self._read(connection) if exists is not None else None
+
+    def save_linked(
+        self,
+        snapshot: Mapping[str, Any],
+        companion: SqliteStateStore,
+        companion_snapshot: Mapping[str, Any],
+        *,
+        expected_generation: int | None,
+    ) -> None:
+        """Commit a checkpoint and a new record namespace as one generation."""
+        self._validate_companion(companion)
+        next_generation = companion_snapshot.get("generation")
+        if type(next_generation) is not int or next_generation != (expected_generation or 0) + 1:
+            raise ValueError("Linked state generation must advance by one")
+        self._check_size(snapshot)
+        companion._check_size(companion_snapshot)
+        sections = self._encode_sections(snapshot)
+        companion_sections = companion._encode_sections(companion_snapshot)
+        with self.database.connect() as connection:
+            self._ensure_imported(connection)
+            with self.database.write_transaction(connection, namespace=self.name):
+                previous = connection.execute(
+                    "SELECT sections.kind, sections.value FROM stores LEFT JOIN sections "
+                    "ON sections.store=stores.name AND sections.name='generation' WHERE stores.name=?",
+                    (companion.name,),
+                ).fetchone()
+                if previous is None:
+                    if expected_generation is not None:
+                        raise ValueError("Linked state generation is missing")
+                else:
+                    kind, raw_generation = previous
+                    generation = json.loads(raw_generation) if kind == "scalar" else None
+                    if type(generation) is not int or generation != expected_generation:
+                        raise ValueError("Linked state generation changed before commit")
+                connection.execute(
+                    "INSERT OR IGNORE INTO stores VALUES (?, NULL, NULL)",
+                    (companion.name,),
+                )
+                self._write(connection, sections)
+                companion._write(connection, companion_sections)
+
+    def _validate_companion(self, companion: SqliteStateStore) -> None:
+        if (
+            self.database is not companion.database
+            or self.name == companion.name
+            or companion.legacy_path is not None
+        ):
+            raise ValueError("Linked state requires a distinct record namespace in the same database")
+
     def _check_size(self, payload: Mapping[str, Any]) -> None:
         if (
             self.max_bytes is not None

@@ -164,6 +164,7 @@ def test_disabling_active_contributor_publishes_unevaluable_without_clearing() -
             "active": True, "shadowed_by": [], "latched": False,
             "level": "level_2", "category": "H",
             "fault_id": "Hazard",
+            "runtime_id": manager.runtime_id,
             "contributors": ["room"], "active_contributors": ["room"],
             "contributors_total": 1, "active_contributors_total": 1,
         },
@@ -195,6 +196,7 @@ def test_shadowing_with_two_owners_withdraws_and_restores_correct_fault() -> Non
         attributes={
             "active": True, "shadowed_by": ["Direct"], "latched": False,
             "fault_id": "Forecast",
+            "runtime_id": manager.runtime_id,
             "level": "level_3", "category": "H",
             "contributors": ["forecast"], "active_contributors": ["forecast"],
             "contributors_total": 1, "active_contributors_total": 1,
@@ -211,6 +213,7 @@ def test_shadowing_with_two_owners_withdraws_and_restores_correct_fault() -> Non
         attributes={
             "active": True, "shadowed_by": ["Another", "Direct"], "latched": False,
             "fault_id": "Forecast",
+            "runtime_id": manager.runtime_id,
             "level": "level_3", "category": "H",
             "contributors": ["forecast"], "active_contributors": ["forecast"],
             "contributors_total": 1, "active_contributors_total": 1,

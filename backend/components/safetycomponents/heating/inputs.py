@@ -12,6 +12,7 @@ from .schema import (
     MAX_POWER_PERCENT,
     TEMPERATURE_ROLES,
     TEXT_ROLES,
+    HeatingDeviceCodePolicy,
     HeatingInput,
 )
 
@@ -67,6 +68,12 @@ def timestamp(value: Any) -> float | None:
         return None
 
 
+def _unavailable(value: Any, *, allow_no_inhibition: bool = False) -> bool:
+    if allow_no_inhibition and value == "none":
+        return False
+    return value is None or str(value).strip().lower() in {"", "unknown", "unavailable", "none"}
+
+
 class HeatingInputReader:
     """Resolve literal configured selectors and preserve unknown raw values."""
 
@@ -74,7 +81,10 @@ class HeatingInputReader:
         self._read_state = read_state
         self._latest: dict[str, tuple[float, Any]] = {}
 
-    def read(self, role: str, binding: HeatingInput, now: float) -> HeatingObservation:
+    def read(
+        self, role: str, binding: HeatingInput, now: float,
+        *, code_policy: HeatingDeviceCodePolicy | None = None,
+    ) -> HeatingObservation:
         """Return one value; HA publication timestamps never imply observation age."""
         observed_at: float | None = None
 
@@ -91,9 +101,11 @@ class HeatingInputReader:
 
         try:
             record = self._read_state(binding.entity_id)
-            if not isinstance(record, Mapping) or str(
-                record.get("state", "")
-            ).lower() in {"", "unknown", "unavailable", "none"}:
+            no_inhibition_allowed = role == "inhibition_reason"
+            if not isinstance(record, Mapping) or _unavailable(
+                record.get("state"),
+                allow_no_inhibition=no_inhibition_allowed and binding.attribute is None,
+            ):
                 return result(None, "unavailable")
             attributes = record.get("attributes", {})
             if binding.attribute and not isinstance(attributes, Mapping):
@@ -103,20 +115,19 @@ class HeatingInputReader:
                 if binding.attribute and isinstance(attributes, Mapping)
                 else record.get("state")
             )
-            if raw is None or str(raw).strip().lower() in {
-                "",
-                "unknown",
-                "unavailable",
-                "none",
-            }:
+            if _unavailable(raw, allow_no_inhibition=no_inhibition_allowed):
                 return result(None, "unavailable")
             value: Any = raw
-            if binding.value_map:
+            if code_policy is None and binding.value_map:
                 key = str(raw).lower() if isinstance(raw, bool) else str(raw)
                 if key not in binding.value_map:
                     return result(None, "unmapped")
                 value = binding.value_map[key]
-            if role in BOOLEAN_ROLES:
+            if code_policy is not None:
+                # Track the raw observation before classification to reject a replay
+                # even if it normalizes to the same status as the previous code.
+                value = str(raw)
+            elif role in BOOLEAN_ROLES:
                 if not isinstance(value, bool):
                     return result(None, "invalid_value")
             elif role in TEXT_ROLES:
@@ -216,6 +227,13 @@ class HeatingInputReader:
             ):
                 return result(None, "replayed")
             self._latest[key] = (observed_at, value)
+            if code_policy is not None:
+                classification = code_policy.codes.get(value)
+                if classification is None:
+                    return result(None, "unmapped")
+                if classification == "historical":
+                    return result(None, "historical_code")
+                value = classification
             return result(value, "valid")
         except Exception:
             # A failed read is unavailable evidence, including integration errors.

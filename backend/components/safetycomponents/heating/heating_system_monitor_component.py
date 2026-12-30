@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from components.core.localization import Localizer
 from components.core.entity_names import friendly_entity_name
+from components.core.snapshot_writer import SnapshotWriter
 from components.core.sqlite_state_store import SqliteStateDatabase
 from components.core.types_common import FaultState, OutcomeKind, RecoveryAction, SMState, Symptom
 from components.recovery_manager.manual_actions import manual_action
@@ -24,11 +25,38 @@ from components.safetycomponents.core.safety_component import (
 )
 from components.safetycomponents.core.safety_mechanism import SafetyMechanism
 
+from .assertion_store import (
+    ClearReceipt,
+    HeatingAssertionCheckpoint,
+    HeatingCheckpointWriter,
+    HeatingRuntimeStore,
+)
 from .engine import RULES, HeatingResult, observed_phase, supervise_inputs
 from .inputs import HeatingInputReader, HeatingObservation
 from .rules import HeatingRuleEngine
-from .schema import COMPONENT_NAME, HeatingConfig, HeatingInput, TEMPERATURE_ROLES
-from .state import compatible_contract, fingerprint, legacy_fingerprint
+from .schema import (
+    COMPONENT_NAME,
+    HeatingConfig,
+    HeatingInput,
+    HeatingInstallation,
+    HeatingProfile,
+    TEMPERATURE_ROLES,
+)
+from .state import (
+    compatible_contract,
+    contract_latches,
+    fingerprint,
+    project_unchanged_installations,
+)
+
+MAX_DIAGNOSTIC_BYTES = 256 * 1024
+REQUIRED_HEATING_PATHS = {
+    "need": ("R03",),
+    "response": ("R04",),
+    "output": ("R05", "R06"),
+    "delivery": ("R09",),
+    "supervision": ("R01",),
+}
 
 
 @dataclass
@@ -39,6 +67,8 @@ class HeatingLatch:
     pending_kind: str | None = None
     pending_since: float | None = None
     pending_observed_seconds: float | None = None
+    asserted_at_utc: float | None = None
+    asserted_cause: str | None = None
     status: str = "NOT_EVALUATED"
     reason: str = "collecting_samples"
     published: bool | None = None
@@ -53,6 +83,8 @@ class HeatingSystemMonitorComponent(SafetyComponent):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        runtime_id = getattr(self.hass_app, "runtime_id", None)
+        self._runtime_id = runtime_id if isinstance(runtime_id, str) else None
         self._config = HeatingConfig()
         self._reader = HeatingInputReader(self._read_state)
         self._bindings: dict[str, tuple[str, str, str]] = {}
@@ -62,6 +94,11 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self._incident_owners: dict[str, str] = {}
         self._sensor_ids: dict[str, str] = {}
         self._store: Any = None
+        self._state_writer: SnapshotWriter | None = None
+        self._checkpoint_writer: HeatingCheckpointWriter | None = None
+        self._use_assertion_ledger = False
+        self._runtime_store: HeatingRuntimeStore | None = None
+        self._clear_receipts: dict[str, ClearReceipt] = {}
         self._fingerprint = ""
         self._semantic_config: dict[str, Any] = {}
         self._engines: dict[str, HeatingRuleEngine] = {}
@@ -94,13 +131,11 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 for role, binding in room.inputs.items()
             ]
             for role, binding in bindings:
-                if binding.shared_temperature:
-                    continue
                 for suffix, entity_id in (
                     ("", binding.entity_id),
                     ("Time", binding.observed_at_entity_id),
                 ):
-                    if entity_id:
+                    if entity_id and (suffix or not binding.shared_temperature):
                         dependencies.append(
                             {
                                 "key": f"Heating{key}{role.replace('_', '')}{suffix}",
@@ -121,6 +156,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         semantic_config = self._config.model_dump()
         for system in semantic_config["systems"].values():
             system.pop("friendly_name", None)
+            qualification = system.pop("qualification", None)
+            profile = self._config.profiles[system["profile"]]
+            if qualification is None and profile.enabled_rules != ["R01"]:
+                system["diagnostic_only"] = True
             for room in system["rooms"].values():
                 room.pop("friendly_name", None)
         self._semantic_config = semantic_config
@@ -133,16 +172,21 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self._store = database.store(
             "heating_monitor_state", self._config.state_file, max_bytes=1048576
         )
+        if self._use_assertion_ledger:
+            self._runtime_store = HeatingRuntimeStore(self._store)
+        self._open_state_writer()
         symptoms: dict[str, Symptom] = {}
         recoveries: dict[str, RecoveryAction] = {}
         for key, system in self._config.systems.items():
             profile = self._config.profiles[system.profile]
+            admitted_rules = profile.enabled_rules if system.qualification else ["R01"]
             self._engines[key] = HeatingRuleEngine(
                 profile,
                 self._config.evaluation_interval_seconds,
                 self._config.maximum_clock_drift_seconds,
+                self._config.notification_acceptance_seconds,
             )
-            for rule in profile.enabled_rules:
+            for rule in admitted_rules:
                 room_keys = (
                     list(system.rooms)
                     if rule in {"R03", "R09"} and system.rooms
@@ -192,7 +236,12 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 f"sensor.heating_system_{key.lower()}",
                 system.friendly_name,
                 state="degraded",
-                attributes={"coverage": "partial", "phase": "unknown"},
+                attributes={
+                    "schema_version": 2,
+                    "runtime_id": self._runtime_id,
+                    "coverage": "unavailable",
+                    "phase": "unknown",
+                },
                 icon="mdi:radiator",
                 entity_category="diagnostic",
             )
@@ -211,6 +260,47 @@ class HeatingSystemMonitorComponent(SafetyComponent):
     def get_fault_definitions(self) -> dict[str, dict[str, Any]]:
         """Return stable fault groups with explicitly bound symptom contributors."""
         return self._fault_definitions
+
+    def configure_state_writer(
+        self, writer: SnapshotWriter, *, assertion_ledger: bool = False
+    ) -> None:
+        """Use the application-owned worker for runtime checkpoint commits."""
+        self._state_writer = writer
+        self._use_assertion_ledger = assertion_ledger
+        if self._store is not None:
+            self._open_state_writer()
+
+    def _open_state_writer(self) -> None:
+        if self._state_writer is not None:
+            save = self._runtime_store.save if self._runtime_store is not None else self._store.save
+            self._checkpoint_writer = HeatingCheckpointWriter(self._state_writer, save)
+            if not self._checkpoint_writer.wait_for_prior_owner(2):
+                self._restore_error = "previous_heating_checkpoint_pending"
+
+    def startup_assertions(self) -> tuple[HeatingAssertionCheckpoint | None, bool]:
+        """Share the startup owner's snapshot with fault aggregation."""
+        if self._runtime_store is None:
+            return None, bool(self._restore_error)
+        return self._runtime_store.assertions, bool(self._restore_error)
+
+    def accepts_restored_assertion(
+        self, record_key: str, symptom_id: str, fault_id: str, incident_id: str
+    ) -> bool:
+        """Bind only a compatible, active and identity-matched runtime restore."""
+        latch = self._latches.get(symptom_id)
+        return bool(
+            not self._restore_error and latch is not None and latch.active
+            and (self._runtime_store is None or record_key in self._runtime_store.bindable_keys)
+            and RULES[self._bindings[symptom_id][1]][1] == fault_id
+            and self._incidents.get(fault_id) == incident_id
+        )
+
+    def finish_startup_assertion_restore(self, current_keys: set[str]) -> None:
+        """Leave historical activation to FaultManager and await new observations."""
+        if self._runtime_store is not None:
+            self._runtime_store.select_current(current_keys)
+        for latch in self._latches.values():
+            latch.restore_pending = False
 
     def init_safety_mechanism(self, sm_name: str, name: str, parameters: dict) -> bool:
         """Register a predicate callback without actuator or source listeners."""
@@ -269,6 +359,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
     @evaluation_entry
     def _tick(self, **_: Any) -> None:
         """Commit one coherent evaluation before publishing aggregate transitions."""
+        writer = self._checkpoint_writer
+        if writer is not None:
+            writer.observe(self._monotonic(), self._config.evaluation_interval_seconds)
+            self._report_save_error(writer.error)
         previous = {name: replace(latch) for name, latch in self._latches.items()}
         incidents, owners = dict(self._incidents), dict(self._incident_owners)
         self._queued_publications = []
@@ -285,14 +379,18 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             raise
         finally:
             self._sampling = False
+        if writer is not None:
+            self._hold_uncommitted_clears(previous, writer)
         self._persist()
-        if self._save_error:
+        if writer is None and self._save_error:
             for name, latch in self._latches.items():
                 if previous[name].active and not latch.active:
                     latch.active = True
                     latch.status = "UNEVALUABLE"
                     latch.reason = "storage_unavailable"
-                self.event_bus.publish("evaluation_unavailable", symptom_id=name)
+                # R04 can still establish a failure from fresh observations.
+                if self._bindings[name][1] != "R04" or latch.status != "FAIL":
+                    self.event_bus.publish("evaluation_unavailable", symptom_id=name)
         # Pending/unavailable contributors have already invalidated their old
         # results. Publish current failures before any qualified group clears.
         self._flushing_publications = True
@@ -300,7 +398,7 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             for name, active, extra in sorted(
                 self._queued_publications, key=lambda item: not item[1]
             ):
-                if active or not self._save_error:
+                if active or writer is not None or not self._save_error:
                     self._publish(name, active, extra)
         finally:
             self._flushing_publications = False
@@ -335,6 +433,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                     latch.reason == "storage_unavailable" for latch in contributors
                 ):
                     row["reasons"] = [self._text("heating.reason.storage_unavailable")]
+            if attributes["persistence_error"] and state == "healthy":
+                state = "degraded"
+                attributes["state_label"] = self._text(f"heating.state.{state}")
+            self._bound_diagnostics(attributes)
             self.mqtt_entities.publish_sensor_state(
                 self._sensor_ids[key], state=state, attributes=attributes
             )
@@ -343,6 +445,33 @@ class HeatingSystemMonitorComponent(SafetyComponent):
         self.record_evaluation(
             success=not bool(self._restore_error or self._save_error)
         )
+
+    def _hold_uncommitted_clears(
+        self, previous: dict[str, HeatingLatch], writer: HeatingCheckpointWriter
+    ) -> None:
+        """Require both a matching durable receipt and fresh qualified recovery."""
+        requests: dict[str, ClearReceipt] = {}
+        now = self._monotonic()
+        for name, latch in self._latches.items():
+            old = previous[name]
+            if not old.active or latch.active:
+                continue
+            incident = self._incidents.get(RULES[self._bindings[name][1]][1], "")
+            receipt = self._clear_receipts.get(name)
+            if receipt is None or receipt[0] != incident:
+                receipt = (incident, uuid4().hex)
+            if incident and not self._restore_error and writer.acknowledges(name, receipt):
+                continue
+            requests[name] = receipt
+            latch.active = True
+            latch.status = "PENDING_RECOVERY"
+            latch.pending_kind = "recovery"
+            latch.pending_since = old.pending_since if old.pending_since is not None else now
+            self.event_bus.publish("evaluation_pending", symptom_id=name, violation=False)
+        self._clear_receipts = requests
+        self._queued_publications = [
+            item for item in self._queued_publications if item[1] or item[0] not in requests
+        ]
 
     def _sample_tick(self) -> None:
         now = self._now().timestamp()
@@ -363,8 +492,12 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             engine = self._engines[key]
             engine.advance(now, mono)
             quality_causes: dict[str, str] = {}
+            code_policies = {
+                "device_status": engine.profile.device_fault,
+                "maintenance_status": engine.profile.maintenance,
+            }
             inputs: dict[str, HeatingObservation] = {
-                role: self._reader.read(role, binding, now)
+                role: self._reader.read(role, binding, now, code_policy=code_policies.get(role))
                 for role, binding in system.inputs.items()
             }
             room_inputs: dict[str, dict[str, HeatingObservation]] = {
@@ -459,12 +592,10 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 )
                 if (
                     rule != "R01"
-                    and (self._restore_error or self._save_error)
-                    and not (rule in {"R10", "R11"} and outcome.violation is True)
+                    and (self._restore_error or (self._checkpoint_writer is None and self._save_error))
+                    and outcome.violation is not True
                 ):
-                    outcome = HeatingResult(
-                        rule == "R01" or None, "storage_unavailable"
-                    )
+                    outcome = HeatingResult(None, "storage_unavailable")
                 self._qualify(symptom_id, outcome, mono)
             selected = {
                 symptom: latch
@@ -473,11 +604,13 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             }
             rules = []
             for rule in RULES:
-                contributors = [
-                    latch
-                    for symptom, latch in selected.items()
-                    if self._bindings[symptom][1] == rule
-                ]
+                missing_admission = (
+                    rule != "R01" and rule in engine.profile.enabled_rules and system.qualification is None
+                )
+                names = [name for name in selected if self._bindings[name][1] == rule]
+                contributors = [selected[name] for name in names]
+                names.sort(key=lambda name: not selected[name].active)
+                details = [self._rule_context(name, selected[name], system) for name in names[:32]]
                 rules.append(
                     {
                         "key": rule,
@@ -487,13 +620,18 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                         if rule == "R01" and contributors
                         else "selected"
                         if contributors
+                        else "evidence_missing"
+                        if missing_admission
                         else "excluded",
                         "status": self._aggregate_status(contributors),
                         "active": any(item.active for item in contributors),
+                        "contributors": details,
+                        "contributors_total": len(names),
+                        "contributors_omitted": len(names) - len(details),
                         "reasons": list(
                             dict.fromkeys(
                                 (
-                                    system.rooms[self._bindings[name][2]].friendly_name
+                                    system.rooms[self._bindings[name][2]].friendly_name[:128]
                                     + ": "
                                     if self._bindings[name][2]
                                     else ""
@@ -502,30 +640,29 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                                 for name, item in selected.items()
                                 if self._bindings[name][1] == rule
                             )
-                        )
-                        or [self._text("heating.reason.excluded")],
+                        )[:32]
+                        or [self._text(
+                            "heating.reason.qualification_missing" if missing_admission else "heating.reason.excluded"
+                        )],
                     }
                 )
-            state = (
-                "unavailable"
-                if all(
-                    item.quality not in {"valid", "availability_only"}
-                    for item in all_inputs.values()
-                )
-                else "degraded"
+            state, coverage, paths = self._diagnostic_coverage(
+                system, self._config.profiles[system.profile], all_inputs, rules
             )
+            phase = observed_phase(inputs)
             self._queued_sensors.append(
                 (
                     key,
                     state,
                     {
+                        "schema_version": 2,
+                        "runtime_id": self._runtime_id,
                         "state_label": self._text(f"heating.state.{state}"),
-                        "phase": observed_phase(inputs),
-                        "phase_label": self._text(
-                            f"heating.phase.{observed_phase(inputs)}"
-                        ),
-                        "coverage": "partial",
-                        "coverage_label": self._text("heating.coverage.partial"),
+                        "phase": phase,
+                        "phase_label": self._text(f"heating.phase.{phase}"),
+                        "coverage": coverage,
+                        "coverage_label": self._text(f"heating.coverage.{coverage}"),
+                        "coverage_paths": paths,
                         "rules": rules,
                         "active_faults": list(
                             dict.fromkeys(
@@ -545,12 +682,15 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                                     self.hass_app,
                                     item.entity_id,
                                     self._text(f"heating.input.{role.split('.')[-1]}"),
-                                ),
+                                )[:128],
                                 "value_label": self._value_label(
                                     item.value, role.split(".")[-1]
                                 ),
                                 "value": item.value,
                                 "quality": item.quality,
+                                "age_seconds": max(0.0, now - item.observed_at)
+                                if item.observed_at is not None and item.quality not in {"future", "invalid_timestamp"}
+                                else None,
                                 "quality_label": self._text(
                                     f"heating.quality.{item.quality}"
                                 ),
@@ -560,14 +700,93 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                                 if item.observed_at is not None
                                 else None,
                             }
-                            for role, item in all_inputs.items()
+                            for role, item in list(all_inputs.items())[:64]
                         ],
+                        "inputs_total": len(all_inputs),
+                        "inputs_omitted": max(0, len(all_inputs) - 64),
                         "persistence_error": bool(
                             self._restore_error or self._save_error
                         ),
                     },
                 )
             )
+
+    def _rule_context(self, name: str, latch: HeatingLatch, system: HeatingInstallation) -> dict[str, Any]:
+        """Project a bounded contributor with remaining time and comparable evidence."""
+        _, rule, room = self._bindings[name]
+        evidence = self._evidence.get(name, {})
+        budget = evidence.get("need_budget", {})
+        inputs = evidence.get("observed_inputs", {})
+        flow = rule in {"R04", "R05", "R06", "R10", "R11"}
+        measured_role = "flow_temperature" if flow else "room_temperature"
+        target_role = "requested_flow_temperature" if flow else "target_temperature"
+        measured, target = inputs.get(measured_role, {}), inputs.get(target_role, {})
+        return {
+            "symptom_id": name,
+            "fault_id": RULES[rule][1],
+            "room": system.rooms[room].friendly_name[:128] if room else None,
+            "incident_id": self._incidents.get(RULES[rule][1]) if latch.active else None,
+            "active": latch.active,
+            "status": latch.status,
+            "reason": self._text(f"heating.reason.{latch.reason}"),
+            "measured_c": measured.get("value") if measured.get("quality") == "valid" else None,
+            "target_c": target.get("value") if target.get("quality") == "valid" else None,
+            "reference_target_c": budget.get("reference_target"),
+            "elapsed_seconds": budget.get("elapsed_seconds"),
+            "remaining_seconds": budget.get("remaining_seconds"),
+        }
+
+    @staticmethod
+    def _diagnostic_coverage(
+        system: HeatingInstallation, profile: HeatingProfile,
+        inputs: dict[str, HeatingObservation], rules: list[dict[str, Any]],
+    ) -> tuple[str, str, dict[str, str]]:
+        """Calculate coverage independently of operating phase and alarm activation."""
+        projected = {row["key"]: row for row in rules}
+        required = dict(REQUIRED_HEATING_PATHS)
+        if "device_status" in system.inputs:
+            required["device_status"] = ("R02",)
+        paths = {}
+        for path, keys in required.items():
+            selected = [projected[key] for key in keys if key in profile.enabled_rules]
+            if len(selected) != len(keys):
+                paths[path] = "excluded"
+            elif any(row["admission"] == "evidence_missing" for row in selected):
+                paths[path] = "evidence_missing"
+            elif any(row["status"] in {"UNEVALUABLE", "NOT_EVALUATED", "DISABLED"} for row in selected):
+                paths[path] = "unavailable"
+            else:
+                paths[path] = "observed"
+        if not any(item.quality in {"valid", "availability_only"} for item in inputs.values()):
+            return "unavailable", "unavailable", paths
+        qualification = system.qualification
+        selected_source_quality = qualification is not None and all(
+            inputs.get(key.replace("rooms.", "", 1)) is not None
+            and inputs[key.replace("rooms.", "", 1)].quality == "valid"
+            for key in qualification.bindings
+        )
+        health = "healthy" if projected["R01"]["status"] == "PASS" else "degraded"
+        full_coverage = selected_source_quality and all(status == "observed" for status in paths.values())
+        return health, "qualified" if full_coverage else "partial", paths
+
+    @staticmethod
+    def _bound_diagnostics(attributes: dict[str, Any]) -> None:
+        """Trim detail payloads while retaining every rule and active fault summary."""
+        if len(json.dumps(attributes, ensure_ascii=False).encode("utf-8")) <= MAX_DIAGNOSTIC_BYTES:
+            return
+        for rule in attributes["rules"]:
+            rule["contributors"] = [
+                contributor for contributor in rule["contributors"] if contributor["active"]
+            ][:1]
+            rule["contributors_omitted"] = rule["contributors_total"] - len(rule["contributors"])
+            rule["reasons"] = rule["reasons"][:1]
+        if len(json.dumps(attributes, ensure_ascii=False).encode("utf-8")) > MAX_DIAGNOSTIC_BYTES:
+            attributes["inputs"] = []
+            attributes["inputs_omitted"] = attributes["inputs_total"]
+        if len(json.dumps(attributes, ensure_ascii=False).encode("utf-8")) > MAX_DIAGNOSTIC_BYTES:
+            for rule in attributes["rules"]:
+                rule["contributors"] = []
+                rule["contributors_omitted"] = rule["contributors_total"]
 
     def _qualify(self, symptom_id: str, outcome: HeatingResult, now: float) -> None:
         latch = self._latches[symptom_id]
@@ -624,12 +843,14 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             latch.pending_kind = None
             latch.status = "FAIL" if violation else "PASS"
             if violation:
+                latch.asserted_at_utc = self._now().timestamp()
+                latch.asserted_cause = outcome.reason
                 self._incidents.setdefault(
                     RULES[self._bindings[symptom_id][1]][1], str(uuid4())
                 )
                 self._incident_owners.setdefault(RULES[rule][1], symptom_id)
             self._persist()
-            if not violation and self._save_error:
+            if not violation and self._save_error and self._checkpoint_writer is None:
                 latch.active = True
                 latch.status = "UNEVALUABLE"
                 self.event_bus.publish("evaluation_unavailable", symptom_id=symptom_id)
@@ -754,6 +975,17 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             "reason": self._text(f"heating.reason.{latch.reason}"),
             **extra,
         }
+        if not active and details["incident_id"] and rule in {"R03", "R04", "R05", "R06", "R09"}:
+            context = self._rule_context(symptom_id, latch, self._config.systems[key])
+            measured = context["measured_c"]
+            reference = context["reference_target_c"]
+            if isinstance(measured, (int, float)) and isinstance(reference, (int, float)):
+                details["location"] = (details["room"] or details["installation"])[:128]
+                details["heating_recovery_evidence"] = self._text(
+                    "heating.recovery.measurement",
+                    measured=f"{measured:g} °C",
+                    reference=f"{reference:g} °C",
+                )
         if latch.published == active:
             self.record_symptom_observation(symptom_id, state, details)
         else:
@@ -794,21 +1026,37 @@ class HeatingSystemMonitorComponent(SafetyComponent):
 
     def _restore(self) -> None:
         try:
-            with self._store.database.connect() as connection:
-                existed = (
-                    connection.execute(
+            if self._runtime_store is None:
+                with self._store.database.connect() as connection:
+                    existed = connection.execute(
                         "SELECT 1 FROM stores WHERE name=?", ("heating_monitor_state",)
-                    ).fetchone()
-                    is not None
-                )
-            snapshot = self._store.load()
+                    ).fetchone() is not None
+                snapshot = self._store.load()
+            else:
+                existed, snapshot = self._runtime_store.load_runtime()
+                if self._runtime_store.generation_mismatch:
+                    raise ValueError("Heating runtime does not match the assertion ledger generation")
             if existed and not snapshot:
                 raise ValueError("previous heating state is missing")
             if snapshot:
-                if snapshot.get("version") not in {1, 2} or not isinstance(
-                    snapshot.get("latches"), dict
-                ):
+                version = snapshot.get("version")
+                if type(version) is not int or version != 2:
+                    raise ValueError("unsupported heating runtime version")
+                if not isinstance(snapshot.get("latches"), dict):
                     raise ValueError("unsupported heating state")
+                if self._runtime_store is not None and not compatible_contract(
+                    snapshot["contract"], self._semantic_config
+                ):
+                    snapshot = project_unchanged_installations(
+                        snapshot,
+                        self._semantic_config,
+                        self._bindings,
+                        {
+                            name: RULES[rule][1]
+                            for name, (_, rule, _) in self._bindings.items()
+                        },
+                    )
+            if snapshot:
                 # Restore known active conditions even when calibration changed;
                 # a mismatch then blocks recovery until state is reconciled.
                 for name, item in snapshot["latches"].items():
@@ -818,6 +1066,17 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                         latch = self._latches[name]
                         latch.active = item["active"]
                         latch.restore_pending = latch.active
+                        asserted_at = item.get("asserted_at_utc")
+                        if (
+                            isinstance(asserted_at, (int, float))
+                            and not isinstance(asserted_at, bool)
+                            and math.isfinite(asserted_at)
+                            and asserted_at >= 0
+                        ):
+                            latch.asserted_at_utc = float(asserted_at)
+                        cause = item.get("asserted_cause")
+                        if isinstance(cause, str) and len(cause) <= 128:
+                            latch.asserted_cause = cause
                         elapsed = item.get("pending_failure_seconds", 0)
                         if (
                             isinstance(elapsed, bool)
@@ -843,10 +1102,6 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 ):
                     raise ValueError("invalid heating incident state")
                 self._incidents = incidents
-                if snapshot["version"] == 1 and set(snapshot["latches"]) != set(
-                    self._latches
-                ):
-                    raise ValueError("missing expected heating latches")
                 for name, latch in self._latches.items():
                     if latch.active:
                         incident = self._incidents.get(
@@ -859,69 +1114,58 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                             raise ValueError(
                                 "missing or invalid active heating incident"
                             )
-                if snapshot["version"] == 1:
-                    compatible = snapshot.get("fingerprint") in {
-                        self._fingerprint,
-                        legacy_fingerprint(self._semantic_config),
+                contract = snapshot.get("contract")
+                compatible = (
+                    isinstance(contract, dict)
+                    and snapshot.get("fingerprint") == fingerprint(contract)
+                    and compatible_contract(contract, self._semantic_config)
+                )
+                engines = snapshot.get("engines")
+                if (
+                    not isinstance(contract, dict)
+                    or not isinstance(engines, dict)
+                    or set(engines) != set(contract.get("systems", {}))
+                ):
+                    raise ValueError("invalid heating budget registry")
+                for key, state in engines.items():
+                    if key not in self._engines:
+                        raise ValueError("removed heating budget owner")
+                    allowed = {
+                        name
+                        for name, (owner, rule, _) in self._bindings.items()
+                        if owner == key
+                        and rule
+                        in {
+                            "R03",
+                            "R04",
+                            "R05",
+                            "R06",
+                            "R07",
+                            "R08",
+                            "R09",
+                            "R10",
+                            "R11",
+                        }
                     }
-                    # V1 did not identify the failed constituent; its aggregate
-                    # pending duration cannot qualify a different source.
-                    for latch in self._latches.values():
-                        latch.pending_since = None
-                        latch.pending_kind = None
-                else:
-                    contract = snapshot.get("contract")
-                    compatible = (
-                        isinstance(contract, dict)
-                        and snapshot.get("fingerprint") == fingerprint(contract)
-                        and compatible_contract(contract, self._semantic_config)
-                    )
-                    engines = snapshot.get("engines")
-                    if (
-                        not isinstance(contract, dict)
-                        or not isinstance(engines, dict)
-                        or set(engines) != set(contract.get("systems", {}))
-                    ):
-                        raise ValueError("invalid heating budget registry")
-                    for key, state in engines.items():
-                        if key not in self._engines:
-                            raise ValueError("removed heating budget owner")
-                        allowed = {
-                            name
-                            for name, (owner, rule, _) in self._bindings.items()
-                            if owner == key
-                            and rule
-                            in {
-                                "R03",
-                                "R04",
-                                "R05",
-                                "R06",
-                                "R07",
-                                "R08",
-                                "R09",
-                                "R10",
-                                "R11",
-                            }
-                        }
-                        cycling_keys = {
-                            name
-                            for name, (owner, rule, _) in self._bindings.items()
-                            if owner == key and rule == "R12"
-                        }
-                        self._engines[key].restore(state, allowed, cycling_keys)
-                        for name in cycling_keys:
-                            if self._latches[name].active and not self._engines[
-                                key
-                            ].cycling.active_modes.get(name):
-                                raise ValueError(
-                                    "missing active heating cycling causes"
-                                )
-                    expected_old = self._contract_latches(contract)
-                    if set(snapshot["latches"]) != expected_old:
-                        raise ValueError("missing expected heating latches")
-                    self._restore_quality_pending(
-                        snapshot.get("quality_pending"), expected_old
-                    )
+                    cycling_keys = {
+                        name
+                        for name, (owner, rule, _) in self._bindings.items()
+                        if owner == key and rule == "R12"
+                    }
+                    self._engines[key].restore(state, allowed, cycling_keys)
+                    for name in cycling_keys:
+                        if self._latches[name].active and not self._engines[
+                            key
+                        ].cycling.active_modes.get(name):
+                            raise ValueError(
+                                "missing active heating cycling causes"
+                            )
+                expected_old = contract_latches(contract)
+                if set(snapshot["latches"]) != expected_old:
+                    raise ValueError("missing expected heating latches")
+                self._restore_quality_pending(
+                    snapshot.get("quality_pending"), expected_old
+                )
                 if not compatible:
                     raise ValueError(
                         "heating configuration changed; persisted evidence requires review"
@@ -931,45 +1175,25 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                     for name, latch in self._latches.items()
                     if latch.active
                 }
-                owners = (
-                    snapshot.get("incident_owners")
-                    if snapshot["version"] == 2
-                    else None
-                )
-                if owners is None:
-                    self._incidents = {
-                        key: value
-                        for key, value in self._incidents.items()
-                        if key in active_faults
-                    }
-                    self._incident_owners = {
-                        fault: next(
-                            name
-                            for name, latch in self._latches.items()
-                            if latch.active
-                            and RULES[self._bindings[name][1]][1] == fault
-                        )
-                        for fault in self._incidents
-                    }
-                else:
-                    if not isinstance(owners, dict) or set(owners) != set(
-                        self._incidents
+                owners = snapshot.get("incident_owners")
+                if not isinstance(owners, dict) or set(owners) != set(
+                    self._incidents
+                ):
+                    raise ValueError("invalid heating aggregate owners")
+                for fault, owner in owners.items():
+                    if (
+                        owner not in self._latches
+                        or RULES[self._bindings[owner][1]][1] != fault
+                        or str(UUID(self._incidents[fault]))
+                        != self._incidents[fault]
                     ):
-                        raise ValueError("invalid heating aggregate owners")
-                    for fault, owner in owners.items():
-                        if (
-                            owner not in self._latches
-                            or RULES[self._bindings[owner][1]][1] != fault
-                            or str(UUID(self._incidents[fault]))
-                            != self._incidents[fault]
-                        ):
-                            raise ValueError("invalid heating aggregate identity")
-                        if fault not in active_faults:
-                            # FaultManager retained this incident while another
-                            # contributor lacked positive clear evidence.
-                            self._latches[owner].active = True
-                            self._latches[owner].restore_pending = True
-                    self._incident_owners = owners
+                        raise ValueError("invalid heating aggregate identity")
+                    if fault not in active_faults:
+                        # FaultManager retained this incident while another
+                        # contributor lacked positive clear evidence.
+                        self._latches[owner].active = True
+                        self._latches[owner].restore_pending = True
+                self._incident_owners = owners
                 for name, (owner, rule, _) in self._bindings.items():
                     if RULES[rule][1] not in self._incidents:
                         if rule in {"R10", "R11"}:
@@ -977,6 +1201,21 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                         if rule == "R12":
                             self._engines[owner].cycling.active_modes.pop(name, None)
         except (OSError, ValueError, TypeError, KeyError) as exc:
+            # FaultManager retains validated assertions independently. A partial
+            # runtime restore must not seed current latches or observed clocks.
+            self._latches = {name: HeatingLatch() for name in self._bindings}
+            self._engines = {
+                key: HeatingRuleEngine(
+                    engine.profile,
+                    engine.interval,
+                    engine.drift,
+                    self._config.notification_acceptance_seconds,
+                )
+                for key, engine in self._engines.items()
+            }
+            self._quality_pending.clear()
+            self._incidents.clear()
+            self._incident_owners.clear()
             self._restore_error = str(exc)
         self.event_bus.publish(
             "app_health_persistence",
@@ -987,6 +1226,8 @@ class HeatingSystemMonitorComponent(SafetyComponent):
 
     def _persist(self) -> None:
         if self._sampling or self._store is None or self._restore_error:
+            return
+        if self._runtime_store is not None and not self._runtime_store.ready:
             return
         snapshot = {
             "version": 2,
@@ -1016,6 +1257,7 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             "latches": {
                 name: {
                     "active": item.active,
+                    **({"asserted_at_utc": item.asserted_at_utc, "asserted_cause": item.asserted_cause} if item.active else {}),
                     "pending_failure_seconds": max(
                         0,
                         min(
@@ -1046,6 +1288,14 @@ class HeatingSystemMonitorComponent(SafetyComponent):
                 if key in self._incidents and not self._fault_positively_clear(key)
             },
         }
+        writer = self._checkpoint_writer
+        if writer is not None:
+            # A committed receipt is a preparation for CLEAR. Keep the durable
+            # activation until the owner consumes it with fresh evidence.
+            snapshot["prepared_clears"] = self._clear_receipts.copy()
+            writer.submit(snapshot, self._clear_receipts, self._monotonic())
+            self._report_save_error(writer.error)
+            return
         if snapshot == self._last_snapshot and not self._save_error:
             return
         try:
@@ -1061,10 +1311,18 @@ class HeatingSystemMonitorComponent(SafetyComponent):
             operation="save",
         )
 
-    def _text(self, key: str) -> str:
+    def _report_save_error(self, error: str | None) -> None:
+        if error == self._save_error:
+            return
+        self._save_error = error
+        self.event_bus.publish(
+            "app_health_persistence", store="heating_monitor_state", failed=bool(error), operation="save"
+        )
+
+    def _text(self, key: str, **values: str) -> str:
         localizer = getattr(self.hass_app, "localizer", None)
         return (localizer if isinstance(localizer, Localizer) else Localizer()).text(
-            key
+            key, **values
         )
 
     def _read_state(self, entity_id: str) -> Any:
@@ -1203,21 +1461,3 @@ class HeatingSystemMonitorComponent(SafetyComponent):
     @staticmethod
     def _monotonic() -> float:
         return time.monotonic()
-
-    @staticmethod
-    def _contract_latches(contract: dict[str, Any]) -> set[str]:
-        """Derive the old complete registry without trusting a saved latch list."""
-        result = set()
-        for key, system in contract["systems"].items():
-            for rule in contract["profiles"][system["profile"]]["enabled_rules"]:
-                rooms = (
-                    list(system["rooms"])
-                    if rule in {"R03", "R09"} and system["rooms"]
-                    else [""]
-                )
-                for room in rooms:
-                    result.add(
-                        f"Heating_{RULES[rule][0].removeprefix('sm_hsm_')}_{key}"
-                        + (f"_{room}" if room else "")
-                    )
-        return result

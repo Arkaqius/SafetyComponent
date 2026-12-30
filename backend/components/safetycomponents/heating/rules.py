@@ -13,6 +13,7 @@ from .distribution import DistributionRules
 from .thermal import ThermalRules
 from .cycling import CyclingRules
 from .schema import (
+    MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
     HeatingDemandPolicy,
     HeatingProfile,
     HeatingResponsePolicy,
@@ -24,6 +25,7 @@ from .schema import (
     HeatingModeTemperaturePolicy,
     HeatingAbsoluteTemperaturePolicy,
     HeatingCyclingPolicy,
+    decision_reserve_seconds,
     required_inputs,
 )
 
@@ -41,10 +43,19 @@ class NeedEpisode:
 class HeatingRuleEngine:
     """Use monotonic runtime and reconciled UTC downtime, never controller internals."""
 
-    def __init__(self, profile: HeatingProfile, interval: int, drift: int) -> None:
+    def __init__(
+        self,
+        profile: HeatingProfile,
+        interval: int,
+        drift: int,
+        notification_acceptance_seconds: int = MIN_NOTIFICATION_ACCEPTANCE_SECONDS,
+    ) -> None:
         self.profile = profile
         self.interval = interval
         self.drift = drift
+        self.decision_reserve = decision_reserve_seconds(
+            interval, notification_acceptance_seconds
+        )
         self.episodes: dict[str, NeedEpisode] = {}
         self._attained_since: dict[str, float] = {}
         self._wall: float | None = None
@@ -124,6 +135,19 @@ class HeatingRuleEngine:
                 self.distribution.reset(key, lost=True)
             if rule == "R12":
                 self.cycling.reset(key)
+            if isinstance(policy, (HeatingDemandPolicy, HeatingResponsePolicy)):
+                episode = self.episodes.get(key)
+                if episode is not None:
+                    urgent = self._urgent(
+                        episode,
+                        policy.maximum_unresolved_seconds,
+                        max(inputs[role].maximum_age_seconds for role in required),
+                        max(policy.failure_seconds, self.profile.failure_seconds),
+                    )
+                    return self._result(
+                        episode, policy.maximum_unresolved_seconds, None, "unqualified_input",
+                        quality_cause="unqualified_input" if urgent else None,
+                    )
             return HeatingResult(None, "unqualified_input")
         observed = [float(inputs[role].observed_at) for role in required]  # type: ignore[arg-type]
         skew = getattr(policy, "maximum_input_skew_seconds", None)
@@ -185,11 +209,13 @@ class HeatingRuleEngine:
         reason: str,
         *,
         urgent: bool = False,
+        quality_cause: str | None = None,
     ) -> HeatingResult:
         return HeatingResult(
             violation,
             reason,
             urgent=urgent,
+            quality_cause=quality_cause,
             onset_utc=episode.onset_utc,
             elapsed_seconds=episode.elapsed_seconds,
             reference_target=episode.reference_target,
@@ -210,10 +236,9 @@ class HeatingRuleEngine:
     def _urgent(
         self, episode: NeedEpisode, budget: int, age: float, failure_seconds: int
     ) -> bool:
-        # Keep one cadence, decision and transport reserve after first detection.
         return (
             episode.elapsed_seconds
-            >= budget - age - self.interval - 1 - 30 - failure_seconds
+            >= budget - age - self.decision_reserve - failure_seconds
         )
 
     def _demand(
@@ -234,6 +259,11 @@ class HeatingRuleEngine:
             return HeatingResult(None, "dependent_need", quality_cause="dependent_need")
         if values["heating_permitted"] is not True:
             self._attained_since.pop(key, None)
+            episode = self.episodes.get(key)
+            if episode is not None:
+                return self._result(
+                    episode, policy.maximum_unresolved_seconds, None, "not_applicable"
+                )
             return HeatingResult(None, "not_applicable")
         target, temperature = (
             float(values["target_temperature"]),
@@ -248,25 +278,27 @@ class HeatingRuleEngine:
         episode = self._episode(key, target, observed, wall)
         attained = temperature >= episode.reference_target - policy.need_off_margin_k
         comparable_target = target >= episode.reference_target
-        self._attainment(
-            key, attained and comparable_target, mono, policy.recovery_seconds, active
-        )
-        if attained and comparable_target:
+        self._attainment(key, attained, mono, policy.recovery_seconds, active)
+        if attained:
             return self._result(
                 episode, policy.maximum_unresolved_seconds, False, "target_attained"
             )
-        if not comparable_target:
+        age = max(item.maximum_age_seconds for item in inputs.values())
+        urgent = self._urgent(
+            episode, policy.maximum_unresolved_seconds, age,
+            max(policy.failure_seconds, self.profile.failure_seconds),
+        )
+        if not comparable_target and (
+            target - temperature <= policy.need_on_margin_k or values["heat_request"] is True
+        ):
             return self._result(
-                episode, policy.maximum_unresolved_seconds, None, "target_changed"
+                episode, policy.maximum_unresolved_seconds, None, "target_changed",
+                quality_cause="target_changed" if urgent else None,
             )
         if values["heat_request"] is True:
             return self._result(
                 episode, policy.maximum_unresolved_seconds, False, "request_observed"
             )
-        age = max(item.maximum_age_seconds for item in inputs.values())
-        urgent = self._urgent(
-            episode, policy.maximum_unresolved_seconds, age, policy.failure_seconds
-        )
         if episode.elapsed_seconds < policy.request_allowance_seconds and not urgent:
             return self._result(
                 episode, policy.maximum_unresolved_seconds, None, "request_allowance"
@@ -297,6 +329,11 @@ class HeatingRuleEngine:
         episode = self.episodes.get(key)
         if values["heat_request"] is not True:
             self._attained_since.pop(key, None)
+            if episode is not None:
+                episode.inhibition_started_elapsed = None
+                return self._result(
+                    episode, policy.maximum_unresolved_seconds, None, "not_applicable"
+                )
             return HeatingResult(None, "not_applicable")
         reason = str(values.get("inhibition_reason", "none"))
         blocked = values["dhw_active"] is True or reason in {"startup", "anti_cycle"}
@@ -310,16 +347,27 @@ class HeatingRuleEngine:
                 "target_attained" if not active else "not_applicable",
             )
         episode = self._episode(key, target, observed, wall)
-        if target < episode.reference_target:
-            self._attained_since.pop(key, None)
-            return self._result(
-                episode, policy.maximum_unresolved_seconds, None, "target_changed"
-            )
+        urgent = self._urgent(
+            episode,
+            policy.maximum_unresolved_seconds,
+            max(item.maximum_age_seconds for item in inputs.values()),
+            max(policy.failure_seconds, self.profile.failure_seconds),
+        )
+        lower_target = target < episode.reference_target
+        attained = actual >= episode.reference_target - policy.target_recovery_margin_k
         if not blocked:
             episode.inhibition_started_elapsed = None
-            attained = (
-                actual >= episode.reference_target - policy.target_recovery_margin_k
+        # A burner running for DHW does not make the reduced CH target comparable.
+        if lower_target and not (attained and not blocked) and (
+            actual >= target - policy.target_recovery_margin_k
+            or (not blocked and values["boiler_active"] is True)
+        ):
+            self._attained_since.pop(key, None)
+            return self._result(
+                episode, policy.maximum_unresolved_seconds, None, "target_changed",
+                quality_cause="target_changed" if urgent else None,
             )
+        if not blocked:
             self._attainment(key, attained, mono, policy.recovery_seconds, active)
             if values["boiler_active"] is True or attained:
                 return self._result(
@@ -332,12 +380,6 @@ class HeatingRuleEngine:
             self._attained_since.pop(key, None)
             if episode.inhibition_started_elapsed is None:
                 episode.inhibition_started_elapsed = episode.elapsed_seconds
-        urgent = self._urgent(
-            episode,
-            policy.maximum_unresolved_seconds,
-            max(item.maximum_age_seconds for item in inputs.values()),
-            policy.failure_seconds,
-        )
         if blocked:
             assert episode.inhibition_started_elapsed is not None
             inhibited_for = episode.elapsed_seconds - float(

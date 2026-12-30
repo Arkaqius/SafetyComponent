@@ -113,6 +113,8 @@ class RecoveryManager:
         restore_excluded_symptoms: frozenset[str] = frozenset(),
         dispatcher: ServiceDispatcher | None = None,
         snapshot_writer: SnapshotWriter | None = None,
+        *,
+        fresh_evidence_symptoms: frozenset[str] = frozenset(),
     ) -> None:
         """
         Initializes the RecoveryManager with the necessary application context and recovery configuration.
@@ -148,7 +150,8 @@ class RecoveryManager:
         self.recovery_observer = recovery_observer
         self.command_observer = command_observer
         self.timing = RecoveryTiming.model_validate(dict(timing or {}))
-        self._restore_excluded_symptoms = restore_excluded_symptoms
+        self._restore_excluded_symptoms = restore_excluded_symptoms | fresh_evidence_symptoms
+        self._fresh_evidence_symptoms = fresh_evidence_symptoms
         self._command_failures: dict[tuple[str, str], str] = {}
         self._command_postconditions: dict[tuple[str, str], dict[str, str]] = {}
         self._command_failure_handles: dict[tuple[str, str], list[Any]] = {}
@@ -431,12 +434,14 @@ class RecoveryManager:
         self._command_failures = {
             (str(item["symptom_id"]), str(item["entity_id"])): str(item["detail"])
             for item in raw_failures
+            if str(item["symptom_id"]) not in self._fresh_evidence_symptoms
         }
         self._command_postconditions = {
             (str(item["symptom_id"]), str(item["entity_id"])): dict(
                 item.get("postconditions", {})
             )
             for item in raw_failures
+            if str(item["symptom_id"]) not in self._fresh_evidence_symptoms
         }
         raw_proposals = snapshot.get("proposals", [])
         if not isinstance(raw_proposals, list):
