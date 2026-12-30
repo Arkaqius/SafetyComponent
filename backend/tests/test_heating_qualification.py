@@ -6,6 +6,9 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
+from components.safetycomponents.heating.heating_system_monitor_component import (
+    HeatingSystemMonitorComponent,
+)
 from components.safetycomponents.heating.qualification import (
     saved_heating_qualification,
 )
@@ -195,3 +198,47 @@ def test_saved_qualification_caps_systems_rules_and_utf8_metadata(tmp_path):
     assert 0 < len(bounded["systems"]) < 16
     assert bounded["truncated"] is True
     assert len(json.dumps(bounded, ensure_ascii=False).encode("utf-8")) <= 64 * 1024
+
+
+def test_group_b_registers_all_heating_sources_and_separate_timestamps(tmp_path):
+    raw = config(tmp_path, "R04")
+    bindings = raw["systems"]["Main"]["inputs"]
+    bindings["flow_temperature"]["observed_at_attribute"] = None
+    bindings["flow_temperature"]["observed_at_entity_id"] = "sensor.flow_sample_time"
+    bindings["flow_temperature"]["shared_temperature"] = True
+    dependencies = HeatingSystemMonitorComponent.get_entity_dependencies(raw)
+    expected = {
+        binding["entity_id"] for binding in bindings.values()
+        if not binding.get("shared_temperature")
+    } | {"sensor.flow_sample_time"}
+    assert {row["entity_id"] for row in dependencies} == expected
+    assert len({row["key"] for row in dependencies}) == len(dependencies)
+    assert all(row["owner"] == "HeatingSystemMonitorComponent" for row in dependencies)
+    assert all(row["fault_owner"] == "none" for row in dependencies)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"max_age_seconds": 9},
+        {"observed_at_attribute": "different_time"},
+        {"independence_group": "different_group"},
+        {"shared_temperature": True},
+    ],
+)
+def test_repeated_heating_source_requires_compatible_contracts(tmp_path, change):
+    raw = config(tmp_path, "R04")
+    raw["systems"]["Other"] = deepcopy(raw["systems"]["Main"])
+    HeatingConfig.model_validate(raw)
+    raw["systems"]["Other"]["inputs"]["flow_temperature"].update(change)
+    with pytest.raises(ValidationError, match="conflicting heating source contracts"):
+        HeatingConfig.model_validate(raw)
+
+
+def test_heating_source_allows_distinct_attributes_on_the_same_entity(tmp_path):
+    raw = config(tmp_path, "R04")
+    raw["systems"]["Other"] = deepcopy(raw["systems"]["Main"])
+    raw["systems"]["Other"]["inputs"]["flow_temperature"].update(
+        attribute="secondary_flow", max_age_seconds=9
+    )
+    assert len(HeatingConfig.model_validate(raw).systems) == 2

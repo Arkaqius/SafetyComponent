@@ -726,9 +726,17 @@ class HeatingConfig(HeatingCalibration):
             )
         if len({key.lower() for key in self.systems}) != len(self.systems):
             raise ValueError("heating installation keys collide after normalization")
+        source_contracts: dict[tuple[str, str | None], HeatingInput] = {}
         for system in self.systems.values():
             if system.profile not in self.profiles:
                 raise ValueError("unknown heating profile")
+            for binding in system.evidence_inputs().values():
+                selector = (binding.entity_id, binding.attribute)
+                existing = source_contracts.setdefault(selector, binding)
+                if existing != binding:
+                    raise ValueError(
+                        f"conflicting heating source contracts for {binding.entity_id}"
+                    )
             if not any(
                 not binding.shared_temperature for binding in system.inputs.values()
             ) and not any(
