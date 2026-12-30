@@ -68,6 +68,12 @@ def timestamp(value: Any) -> float | None:
         return None
 
 
+def _unavailable(value: Any, *, allow_no_inhibition: bool = False) -> bool:
+    if allow_no_inhibition and value == "none":
+        return False
+    return value is None or str(value).strip().lower() in {"", "unknown", "unavailable", "none"}
+
+
 class HeatingInputReader:
     """Resolve literal configured selectors and preserve unknown raw values."""
 
@@ -95,9 +101,11 @@ class HeatingInputReader:
 
         try:
             record = self._read_state(binding.entity_id)
-            if not isinstance(record, Mapping) or str(
-                record.get("state", "")
-            ).lower() in {"", "unknown", "unavailable", "none"}:
+            no_inhibition_allowed = role == "inhibition_reason"
+            if not isinstance(record, Mapping) or _unavailable(
+                record.get("state"),
+                allow_no_inhibition=no_inhibition_allowed and binding.attribute is None,
+            ):
                 return result(None, "unavailable")
             attributes = record.get("attributes", {})
             if binding.attribute and not isinstance(attributes, Mapping):
@@ -107,12 +115,7 @@ class HeatingInputReader:
                 if binding.attribute and isinstance(attributes, Mapping)
                 else record.get("state")
             )
-            if raw is None or str(raw).strip().lower() in {
-                "",
-                "unknown",
-                "unavailable",
-                "none",
-            }:
+            if _unavailable(raw, allow_no_inhibition=no_inhibition_allowed):
                 return result(None, "unavailable")
             value: Any = raw
             if code_policy is None and binding.value_map:

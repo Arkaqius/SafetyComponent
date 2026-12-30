@@ -5,6 +5,58 @@ This guide explains how an input producer can satisfy the existing
 It adds no runtime fields, controller adapters or automatic rule admission.
 Use it before selecting a commissioned heating profile.
 
+## Map the boiler to semantic signals
+
+Under `installation.heating_systems.<installation>.inputs`, bind each role to
+an HA `entity_id` and an optional `attribute`. For room-specific evidence, use
+`rooms.<room>.inputs` for the room roles below. Without configured rooms,
+the room roles are read from the installation inputs. The shared controller
+request stays at installation scope. One installation represents the boiler
+or heating circuit to which its observations apply.
+
+The rule engine reads normalized values. Choose the source unit with `unit`
+or provide it as the HA entity's `unit_of_measurement`. Use `value_map` for
+enumerated states and `scale`/`offset` for documented numeric conversions
+after unit normalization. R02 and R13 use the selected review profile's
+manufacturer and model code tables.
+
+| Role | Meaning | Normalized value | Scope | Consumer besides R01 |
+| --- | --- | --- | --- | --- |
+| `source_health` | Contact from the input producer | Boolean | Installation | Optional contact for R01 |
+| `boiler_active` | Observed burner or heat-generator activity | Boolean | Circuit | R04–R10, R12, displayed phase |
+| `boiler_state` | Explicit operating mode from the producer | Operating state | Circuit | Optional displayed phase |
+| `dhw_active` | Domestic hot water operation | Boolean | Circuit | R04–R10, R12, displayed phase |
+| `pump_active` | Observed pump state | Boolean | Circuit | R07–R10, displayed phase |
+| `power_percent` | Observed burner load relative to its documented reference | % | Circuit | R08 if selected as the load source |
+| `power_w` | Observed burner power | W | Circuit | R08 if selected as the load source |
+| `flow_temperature` | Heating medium temperature on the supply side | °C | Circuit | R04–R06, R08, R10, R11 |
+| `return_temperature` | Heating medium temperature on the return side | °C | Circuit | R08 |
+| `requested_flow_temperature` | Controller's effective supply target | °C | Circuit | R04–R06 |
+| `heat_request` | Controller request for central heating | Boolean | Circuit | R03–R06, R10, displayed phase |
+| `heating_permitted` | Effective permission to heat this room | Boolean | Room | R03, R09 |
+| `heat_delivery_active` | Observed evidence of a delivery attempt to this room | Boolean | Room | R09 |
+| `room_inhibited` | Current room-specific inhibition | Boolean | Room | R09 if the profile requires mapped room inhibition |
+| `device_status` | Current device code | Current clear/fault classification | Installation | R02 |
+| `maintenance_status` | Current maintenance code | Current clear/maintenance classification | Installation | R13 |
+| `inhibition_reason` | Controller reason for delaying central heating | `none`, `startup`, `anti_cycle` | Circuit | R04–R06, R08, R09 if the profile requires a mapped reason |
+| `burner_starts_ch` | Cumulative central-heating starts | Count | Circuit | R12 |
+| `burner_starts_dhw` | Cumulative domestic-hot-water starts | Count | Circuit | R12 |
+| `room_temperature` | Observed room temperature | °C | Room | R03, R09 |
+| `target_temperature` | Effective current room target | °C | Room | R03, R09 |
+
+R01 supervises the configured component-owned inputs, including optional and
+availability-only sources. R02–R13 require original timestamps on every
+input selected by their policy. The compiler checks the evidence kind and
+timing for the selected roles. Use `intent` for requests, targets, permission
+and inhibition, `measurement` for observed operating values and
+`contact` for a source heartbeat. A bound contact cannot admit a thermal
+rule. Missing, stale or unmapped values leave the applicable rule without
+current evidence, and an active incident still needs positive recovery.
+
+Historical error values, integration-specific command services and raw
+vendor mode numbers without a reviewed meaning have no role as current
+fault or recovery evidence.
+
 ## Establish the meaning of each input
 
 For each mapped role, record its physical meaning, source entity, unit, original
@@ -73,6 +125,28 @@ installation:
           independence_group: example_boiler
           freshness: source_timestamp
           observed_at_entity_id: sensor.example_flow_observed_at
+          max_age_seconds: 10
+```
+
+The same `flow_temperature` can come from an attribute of a gateway entity.
+This second fictional installation supplies Fahrenheit, so the monitor converts
+it to Celsius before evaluation.
+
+```yaml
+installation:
+  heating_systems:
+    Relay:
+      friendly_name: Heating gateway
+      profile: Diagnostic
+      inputs:
+        flow_temperature:
+          entity_id: sensor.example_gateway_report
+          attribute: supply_value
+          unit: °F
+          evidence_kind: measurement
+          independence_group: example_gateway
+          freshness: source_timestamp
+          observed_at_attribute: supply_sample_time
           max_age_seconds: 10
 ```
 

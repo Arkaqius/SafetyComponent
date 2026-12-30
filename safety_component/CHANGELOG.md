@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+- Add read-only Heating Monitoring to Safety Home, with coverage, source age,
+  active and retained incidents, and incident-filtered notification history.
+- Map boiler and room entities to shared heating signals in installation
+  configuration. Diagnostic profiles supervise source quality. Thermal rules
+  require reviewed input evidence and equipment policy.
+- Preserve active heating alarms and unresolved deadlines through restart and
+  reconfiguration. A newer committed clear takes precedence during startup
+  import. Clear requires fresh comparable evidence and a matching durable write.
+- Bound shared SQLite write contention, post-startup diagnostic release and
+  recovery-dispatch admission across reconnects.
+- Require explicit external source selection in model 2 configuration. Move
+  existing IMGW district codes from `installation.site.teryt_codes` to
+  `provider_parameters.ImgwWarningsApiComponent.teryt_codes`.
+
 ## 0.3.1
 
 - Add Ruff linting and targeted mypy type checks to backend CI before tests.

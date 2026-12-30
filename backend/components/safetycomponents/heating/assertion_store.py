@@ -302,25 +302,27 @@ def load_heating_assertions(
     database: SqliteStateDatabase, legacy_path: str | Path
 ) -> HeatingAssertionCheckpoint | None:
     """Use a committed ledger in preference to older runtime state, even when empty."""
-    with database.connect() as connection:
-        stores = {
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM stores WHERE name IN (?, ?)",
-                (NAMESPACE, "heating_monitor_state"),
-            )
-        }
-    if NAMESPACE in stores:
-        checkpoint = HeatingAssertionStore(database).load()
-        if checkpoint is None:
-            raise ValueError("Initialized heating assertion ledger is empty or missing")
-        return checkpoint
-    if "heating_monitor_state" not in stores and not Path(legacy_path).exists():
-        return None
-    legacy = database.store(
+    ledger = HeatingAssertionStore(database).storage
+    committed = ledger.load_committed()
+    if committed is not None:
+        return HeatingAssertionStore.decode(committed)
+
+    runtime = database.store(
         "heating_monitor_state", legacy_path, max_bytes=MAX_CHECKPOINT_BYTES
     )
-    snapshot = legacy.load()
+    try:
+        snapshot, committed = runtime.load_linked(ledger)
+        if snapshot is None and committed is None and Path(legacy_path).exists():
+            runtime.load()
+            # The legacy import can overlap the first authoritative commit.
+            snapshot, committed = runtime.load_linked(ledger)
+    except (OSError, ValueError, TypeError):
+        committed = ledger.load_committed()
+        if committed is None:
+            raise
+        return HeatingAssertionStore.decode(committed)
+    if committed is not None:
+        return HeatingAssertionStore.decode(committed)
     return assertions_from_runtime(snapshot) if snapshot else None
 
 

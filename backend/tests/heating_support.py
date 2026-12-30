@@ -170,7 +170,11 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
         **options: Any,
     ) -> dict[str, Any]:
         entity_id = f"sensor.{prefix}_{role}"
-        samples[entity_id] = {"state": value, "attributes": {"sample_at": 100.0}}
+        attributes: dict[str, Any] = {"sample_at": 100.0}
+        attribute = options.get("attribute")
+        if attribute:
+            attributes[attribute] = value
+        samples[entity_id] = {"state": "online" if attribute else value, "attributes": attributes}
         return HeatingInput.model_validate(
             {
                 "entity_id": entity_id,
@@ -183,16 +187,18 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
             }
         ).model_dump()
 
-    on_off = {"on": True, "off": False}
+    on, off = ("1", "0") if alternate else ("on", "off")
+    on_off = {on: True, off: False}
     inputs = {
         "device_status": source(
             "device_status",
             device_code,
         ),
-        "boiler_active": source("boiler_active", "off", value_map=on_off),
-        "dhw_active": source("dhw_active", "off", value_map=on_off),
+        "boiler_active": source("boiler_active", off, value_map=on_off),
+        "dhw_active": source("dhw_active", off, value_map=on_off),
         "flow_temperature": source(
-            "flow_temperature", "77" if alternate else "25", unit=unit
+            "flow_temperature", "77" if alternate else "25",
+            unit=unit, attribute="supply" if alternate else None,
         ),
         "requested_flow_temperature": source(
             "requested_flow_temperature",
@@ -202,7 +208,7 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
             group="controller",
         ),
         "heat_request": source(
-            "heat_request", "on", kind="intent", group="controller", value_map=on_off
+            "heat_request", on, kind="intent", group="controller", value_map=on_off
         ),
     }
     room = {
@@ -217,7 +223,7 @@ def fictional_heating(path: Path, *, alternate: bool = False) -> HeatingFixture:
             group="room",
         ),
         "heating_permitted": source(
-            "heating_permitted", "on", kind="intent", group="room", value_map=on_off
+            "heating_permitted", on, kind="intent", group="room", value_map=on_off
         ),
     }
     policy_reference = (
