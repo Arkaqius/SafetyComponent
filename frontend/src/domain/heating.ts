@@ -7,6 +7,7 @@ export interface HeatingInputView {
   name: string;
   sourceName: string;
   value: string;
+  temperatureCelsius?: number;
   quality: string;
   ageSeconds?: number;
 }
@@ -146,6 +147,7 @@ export function getHeatingSystems(entities: EntityMap, connected = true): Heatin
           name: text(input.label, 'Wejście ogrzewania'),
           sourceName: text(input.source_name, 'Nieznane źródło'),
           value: available ? text(input.value_label, 'Brak danych') : 'Brak bieżących danych',
+          temperatureCelsius: available && optionalText(input.value_label)?.endsWith(' °C') ? finiteNumber(input.value) : undefined,
           quality: available ? text(input.quality_label, 'Jakość niepotwierdzona') : 'Niedostępne',
           ageSeconds: available ? age(input.age_seconds) : undefined,
         })),

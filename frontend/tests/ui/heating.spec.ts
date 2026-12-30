@@ -26,18 +26,26 @@ test('diagnostic coverage puts the working check first and explains the excluded
                 label: 'Temperatura zasilania',
                 source_name: 'Kocioł — zasilanie',
                 value_label: '35 °C',
+                value: 35,
                 quality_label: 'Wiek pomiaru niepotwierdzony',
               },
               {
                 label: 'Temperatura powrotu',
                 source_name: 'Kocioł — powrót',
-                value_label: '29 °C',
+                value_label: '15 °C',
+                value: 15,
                 quality_label: 'Wiek pomiaru niepotwierdzony',
               },
-              { label: 'Zasilanie kotła', source_name: 'Moduł kotła', value_label: 'Dostępne', quality_label: 'Tylko dostępność encji' },
+              { label: 'Moc kotła', source_name: 'Moduł kotła', value_label: '35 %', value: 35 },
             ],
             rules: [
-              { label: 'Nadzór źródeł', status: 'PASS', active: false, admission: 'diagnostic_only' },
+              {
+                label: 'Nadzór źródeł',
+                status: 'PASS',
+                active: false,
+                admission: 'diagnostic_only',
+                contributors: [{ symptom_id: 'scale-fixture', measured_c: 70, target_c: 75, reference_target_c: 10, elapsed_seconds: 35 }],
+              },
               { label: 'Odpowiedź kotła', status: 'DISABLED', active: false, admission: 'excluded' },
               { label: 'Dostarczanie ciepła', status: 'DISABLED', active: false, admission: 'evidence_missing' },
             ],
@@ -52,6 +60,17 @@ test('diagnostic coverage puts the working check first and explains the excluded
   await expect(page.getByText('Brak bieżących danych', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Częściowe pokrycie')).toBeVisible();
   await expect(page.getByText('35 °C', { exact: true })).toBeVisible();
+  await expect(page.getByText('15 °C', { exact: true })).toHaveAttribute('style', /color-mix/);
+  await expect(page.getByText('35 °C', { exact: true })).toHaveAttribute('style', /color-mix/);
+  await expect(page.getByText('35 %', { exact: true })).not.toHaveAttribute('style');
+  await page.getByText('Pomiary i czas oceny').click();
+  const color = (value: string) => page.getByText(value, { exact: true }).evaluate(element => getComputedStyle(element).color);
+  expect(await color('70 °C')).toBe(await color('75 °C'));
+  expect(await color('15 °C')).toBe(await color('10 °C'));
+  expect(await color('35 °C')).not.toBe(await color('15 °C'));
+  expect(await color('35 °C')).not.toBe(await color('70 °C'));
+  expect(await color('15 °C')).not.toBe(await color('70 °C'));
+  await page.getByText('Pomiary i czas oceny').click();
   const disclosure = page.getByText('Kontrole poza bieżącym nadzorem (2)');
   const excluded = page.locator('details').filter({ has: disclosure });
   await expect(excluded.getByText('Odpowiedź kotła', { exact: true })).toBeHidden();

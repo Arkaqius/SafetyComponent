@@ -42,6 +42,13 @@ function measurement(value: number | undefined, unit: string): string {
   return value === undefined ? 'Nieznane' : `${numberFormat.format(value)} ${unit}`;
 }
 
+function temperatureStyle(celsius: number | undefined) {
+  if (celsius === undefined) return undefined;
+
+  const warmPercent = ((Math.min(70, Math.max(15, celsius)) - 15) / (70 - 15)) * 100;
+  return { color: `color-mix(in oklab, #6fb5ff, #ff7c84 ${warmPercent}%)` };
+}
+
 function HeatingRule({ rule, available, select }: { rule: HeatingRuleView; available: boolean; select: (selection: Selection) => void }) {
   const status = statuses[rule.status] ?? statuses.UNEVALUABLE;
   const showDetails = rule.contributors.some(
@@ -70,16 +77,18 @@ function HeatingRule({ rule, available, select }: { rule: HeatingRuleView; avail
             <section key={row.id} className='heating-contributor'>
               {row.room && <h6>{row.room}</h6>}
               <dl className='heating-facts'>
-                {[
-                  ['Pomiar', measurement(row.measured, '°C')],
-                  ['Cel bieżący', measurement(row.target, '°C')],
-                  ['Cel odniesienia', measurement(row.originalTarget, '°C')],
-                  ['Czas od początku', measurement(row.elapsed, 's')],
-                  ['Pozostały budżet', measurement(row.remaining, 's')],
-                ].map(([label, value]) => (
+                {(
+                  [
+                    ['Pomiar', row.measured, '°C'],
+                    ['Cel bieżący', row.target, '°C'],
+                    ['Cel odniesienia', row.originalTarget, '°C'],
+                    ['Czas od początku', row.elapsed, 's'],
+                    ['Pozostały budżet', row.remaining, 's'],
+                  ] as const
+                ).map(([label, value, unit]) => (
                   <div key={label}>
                     <dt>{label}</dt>
-                    <dd>{value}</dd>
+                    <dd style={unit === '°C' ? temperatureStyle(value) : undefined}>{measurement(value, unit)}</dd>
                   </div>
                 ))}
               </dl>
@@ -164,7 +173,9 @@ function HeatingSystem({ system, select }: { system: HeatingSystemView; select: 
               {system.inputs.map((input, index) => (
                 <div key={index}>
                   <dt>{input.name}</dt>
-                  <dd className='heating-value'>{input.value}</dd>
+                  <dd className='heating-value' style={temperatureStyle(input.temperatureCelsius)}>
+                    {input.value}
+                  </dd>
                   <dd className='heating-source'>{input.sourceName}</dd>
                   <dd className='heating-quality'>
                     {input.quality}
