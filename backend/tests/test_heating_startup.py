@@ -29,6 +29,7 @@ from heating_support import (
 )
 from SafetyFunctions import SafetyFunctions
 from test_heating_additional_rules import profile as distribution_profile
+from test_heating_assertions import assertion
 
 from .fixtures.hass_fixture import drain_responses, install_response_fakes
 
@@ -430,6 +431,36 @@ def test_missing_or_corrupt_latches_keep_active_journal_witness(
     assert coverage["retained_heating_unknown"] is True
     assert coverage["retained_heating_assertion_count"] == 0
     assert "retained_external_assertion_count" not in coverage
+
+
+@pytest.mark.parametrize("retained_count", [32, 33])
+def test_global_projection_bounds_retained_details_without_losing_danger(
+    heating_app, retained_count
+):
+    _, settings, start = heating_app
+    app, _ = start(settings)
+    records = [
+        assertion(
+            installation=f"Previous{index}",
+            symptom_id=f"Heating_no_response_Previous{index}",
+            status="retained",
+        )
+        for index in range(retained_count)
+    ]
+    app._heating_assertions = {record.key: record for record in records}
+    app.fm.restore_heating_assertions(
+        app._heating_assertions, current_keys=set(), uncertain_faults=set()
+    )
+    coverage = app._external_coverage_snapshot()
+    assert coverage["state"] == "UNKNOWN"
+    assert app.fm.faults["HeatingNoResponse"].evaluation.active
+    assert coverage["retained_heating_assertion_count"] == retained_count
+    assert len(coverage["retained_heating_assertions"]) == 32
+    assert coverage["retained_heating_assertions_omitted"] == retained_count - 32
+    assert all(
+        item["fault_id"] == "HeatingNoResponse"
+        for item in coverage["retained_heating_assertions"]
+    )
 
 
 def test_authoritative_empty_ledger_prevents_restoring_older_active_latch(heating_app):

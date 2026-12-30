@@ -14,6 +14,21 @@ def test_all_languages_implement_the_same_translation_contract() -> None:
     assert set(_TRANSLATIONS["de"]) == set(_TRANSLATIONS["en"])
 
 
+def test_heating_diagnostic_labels_preserve_translation_placeholders() -> None:
+    """Keep heating phase, diagnosis and recovery messages usable in each language."""
+    messages = _TRANSLATIONS["en"]
+    keys = [key for key in messages if key.startswith("heating.")]
+    assert {"heating.phase.unknown", "heating.recovery.measurement"}.issubset(keys)
+    formatter = Formatter()
+    for key in keys:
+        expected = {field for _, field, _, _ in formatter.parse(messages[key]) if field}
+        for language in ("en", "pl", "de"):
+            message = _TRANSLATIONS[language][key]
+            assert message.strip()
+            fields = {field for _, field, _, _ in formatter.parse(message) if field}
+            assert fields == expected, (language, key)
+
+
 @pytest.mark.parametrize(
     ("language", "expected"),
     [

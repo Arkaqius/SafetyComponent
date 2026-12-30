@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { getHeatingSystems, getRetainedHeatingEvidence } from './heating.js';
 import { getFaults, type EntityMap } from './safety.js';
@@ -100,4 +102,59 @@ test('removed-system danger survives on its fault projection without a current h
   assert.equal(getFaults(entities)[0].retainedHeating?.length, 1);
   assert.equal(getRetainedHeatingEvidence(entities, true).incidents[0].incidentId, incident);
   assert.equal(getRetainedHeatingEvidence(entities, false).incidents[0].cached, true);
+});
+
+test('shared diagnostic fixture preserves unknowns, measured budgets and truncation', () => {
+  const contract = JSON.parse(readFileSync(resolve('..', 'backend/tests/fixtures/heating/qualification_contract.json'), 'utf8'));
+  const pending = contract.cases.find((entry: { id: string }) => entry.id === 'pending');
+  const retained = contract.cases.find((entry: { id: string }) => entry.id === 'retained_truncated');
+  const entities = fixture();
+  const attrs = entities['sensor.heating_system_main'].attributes;
+  attrs.schema_version = contract.diagnostic_schema_version;
+  attrs.inputs = Array.from({ length: 65 }, (_, index) => ({
+    label: `Wejście ${index}`,
+    value_label: '35 °C',
+    age_seconds: index === 0 ? pending.observed_age_seconds : null,
+  }));
+  attrs.inputs_omitted = 1;
+  attrs.rules = [
+    {
+      label: 'Odpowiedź kotła',
+      status: pending.rule_status,
+      active: pending.active,
+      contributors: Array.from({ length: 33 }, (_, index) => ({
+        symptom_id: `Heating${index}`,
+        remaining_seconds: index === 0 ? pending.remaining_seconds : null,
+        measured_c: index === 0 ? 35 : null,
+      })),
+      contributors_omitted: 1,
+    },
+  ];
+  const current = getHeatingSystems(entities)[0];
+  assert.equal(current.inputs.length, 64);
+  assert.equal(current.omittedInputs, 1);
+  assert.equal(current.inputs[0].ageSeconds, 0);
+  assert.equal(current.inputs[1].ageSeconds, undefined);
+  assert.equal(current.inputs[0].value, '35 °C');
+  assert.equal(current.rules[0].contributors.length, 32);
+  assert.equal(current.rules[0].omitted, 1);
+  assert.equal(current.rules[0].contributors[0].remaining, pending.remaining_seconds);
+  assert.equal(current.rules[0].contributors[1].measured, undefined);
+
+  attrs.schema_version = 1;
+  attrs.rules = [{ status: retained.rule_status, active: retained.active }];
+  const old = getHeatingSystems(entities)[0];
+  assert.equal(old.available, false);
+  assert.equal(old.inputs[0].ageSeconds, undefined);
+  assert.equal(old.rules[0].active, true);
+
+  const coverage = entities['sensor.safety_coverage_state'].attributes;
+  coverage.retained_heating_assertion_count = retained.total;
+  coverage.retained_heating_assertions = Array.from({ length: retained.total }, (_, index) => ({
+    fault_id: 'HeatingNoResponse',
+    incident_id: `00112233-4455-6677-8899-${String(index).padStart(12, '0')}`,
+    installation: 'Removed',
+  }));
+  assert.equal(getRetainedHeatingEvidence(entities, true).incidents.length, 32);
+  assert.equal(getRetainedHeatingEvidence(entities, true).omitted, retained.omitted);
 });
