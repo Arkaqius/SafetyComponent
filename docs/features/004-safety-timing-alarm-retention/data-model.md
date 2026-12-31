@@ -1,0 +1,11 @@
+# Feature 004 data model
+
+| Record | Identity and validation | Transition |
+| --- | --- | --- |
+| Weather episode | Provider, hazard and opening with source validity and monotonic onsets | Pending until continuous qualification. SET carries the absolute response deadline. Interrupted pending evidence resets qualification. |
+| Indoor evidence and clear candidate | Detector, original binding/profile, incident, source ordering, receiver session and current token | The accepted edge starts a new interval. Interruption invalidates the candidate. Expiry rechecks evidence and durability. |
+| Indoor checkpoint and restriction | Owner generation, clean/dirty state, retained contributors, independent gas latch | Restore before first publication. CLEAR and gas release each require exact applicable acknowledgement. |
+| Fault transition and delivery | Runtime, incident, transition revision, target and deadline | Commit then admit isolated consumers. Capture completion and deadline verdict separately. |
+| Service lease and completion | Resource, generation, operation and completion credit | Reserve before handoff. Deadline expiry retains the lease. Completion releases its own resource and can affect only its current owner. |
+| MQTT projection and snapshot | Desired and accepted revisions by entity group. One in-flight and one pending snapshot per writer. | Coalesce coherent unsent work. Exact completion advances the accepted or durable revision. |
+| Registration | Explicit input, cancellation kind and handle, owner and generation | Start registers declared inputs. Stop invalidates the generation and cancels owned work. Shared resources keep a single parent owner. |
