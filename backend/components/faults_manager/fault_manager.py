@@ -1100,8 +1100,9 @@ class FaultManager:
                 level="ERROR",
             )
 
+    @staticmethod
     def _generate_fault_tag(
-        self, fault: str, additional_info: Optional[dict] = None
+        fault: str, additional_info: Optional[dict] = None
     ) -> str:
         """
         Generates a stable fault tag by hashing the fault name.

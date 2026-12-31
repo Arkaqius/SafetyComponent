@@ -41,6 +41,21 @@ def test_example_installation_config_compiles() -> None:
     assert compiled["SafetyFunctions"]["app_config"]["calibration"]["functional_safety"]["battery_fault_catalog_file"] == "/config/appdaemon/battery_fault_catalog.json"
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_compiler_preserves_whether_detector_inventory_was_supplied(tmp_path, explicit):
+    source = yaml.safe_load((BACKEND_DIR / "config/user_config.example.yml").read_text(encoding="utf-8"))
+    installation = source["user_config"]["installation"]
+    if explicit:
+        installation["detectors"] = {}
+    else:
+        installation.pop("detectors")
+    path = tmp_path / "user.yml"
+    path.write_text(yaml.safe_dump(source), encoding="utf-8")
+    compiled = compile_config(user_path=path)["SafetyFunctions"]
+    assert compiled["app_config"]["explicit_indoor_inventory"] is explicit
+    assert compiled["user_config"]["safety_components"]["InternalEnvironmentalHazardMonitorComponent"]["detectors"] == {}
+
+
 def test_weather_and_aqi_confirmation_compile_independently(tmp_path) -> None:
     source = yaml.safe_load((BACKEND_DIR / "config/user_config.example.yml").read_text(encoding="utf-8"))
     settings = source["user_config"]["installation"]["component_settings"]["external_hazard"]

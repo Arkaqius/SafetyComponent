@@ -115,6 +115,23 @@ class LocalAnnunciator:
         self._switching_inhibited = True
         self._inhibition_reason = str(reason)
 
+    def forget_fault(self, tag: str) -> bool:
+        """Withdraw a retired fault without restoring or switching any output."""
+        if self._active_levels.pop(tag, None) is None:
+            return False
+        if not any(level in (1, 2) for level in self._active_levels.values()):
+            self._previous_light_state = None
+        return True
+
+    def release_inhibition(self, reason: str) -> bool:
+        """Discard the named cached restriction without issuing a command."""
+        if not self._switching_inhibited or self._inhibition_reason != reason:
+            return False
+        self._switching_inhibited = False
+        self._inhibition_reason = None
+        self._previous_light_state = None
+        return True
+
     def activate(self, level: int, tag: str) -> None:
         """Activate configured local outputs once for a newly active fault."""
 
