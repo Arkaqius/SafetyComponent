@@ -231,10 +231,11 @@ def test_exact_historical_clear_proof_can_reconcile_older_journal_only():
     assert not owner.covers_older_journal_activation(record.fault_id, frame)
 
 
-def test_projection_bounds_do_not_truncate_aggregate_danger_or_gas():
+@pytest.mark.parametrize("detector_name", ["Fixture", "ą" * 256])
+def test_projection_bounds_do_not_truncate_aggregate_danger_or_gas(detector_name):
     owner, _, _ = owner_fixture()
     for index in range(70):
-        record = owner.set_alarm(binding(), {}, at=AT)
+        record = owner.set_alarm(binding(), {"detector": detector_name}, at=AT)
         # Independent source contracts, not duplicate identity in a real checkpoint.
         owner.records[str(index)] = record.model_copy(update=dict(record_id=f"record{index}",
             detector_key=f"Fixture{index}", symptom_id=f"InternalEnv_smoke_Fixture{index}",
@@ -242,9 +243,15 @@ def test_projection_bounds_do_not_truncate_aggregate_danger_or_gas():
         owner.records.pop(record.record_id, None)
     projection = owner.projection({}, monitoring_enabled=False)
     assert projection["retained_records_total"] == projection["retained_active_hazards"] == 70
-    assert len(projection["retained_records"]) == 64
-    assert projection["retained_records_omitted"] == 6
     import json
+    details = projection["retained_records"]
+    assert 0 < len(details) <= 64
+    assert projection["retained_records_omitted"] == 70 - len(details)
+    if detector_name.isascii():
+        assert len(details) == 64
+    else:
+        assert len(details) < 64
+    assert len(json.dumps(details, ensure_ascii=False).encode("utf-8")) <= 60_000
     assert len(json.dumps(projection, ensure_ascii=False).encode("utf-8")) <= 65536
 
 

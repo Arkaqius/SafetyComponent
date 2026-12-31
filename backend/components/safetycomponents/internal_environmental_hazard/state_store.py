@@ -350,6 +350,7 @@ class IndoorStateOwner:
                      and item.profile_version == binding.profile_version), None)
 
     def projection(self, bindings: Mapping[str, str], *, monitoring_enabled: bool,
+                   current_detectors: frozenset[str] = frozenset(),
                    localize: Callable[[str], str] | None = None) -> dict[str, Any]:
         """Bound presentation only; danger and restriction totals include every record."""
         details: list[dict[str, Any]] = []
@@ -360,7 +361,12 @@ class IndoorStateOwner:
             return localize("indoor.retention." + key) if localize is not None else labels[key]
         for record in self.records.values():
             exact = bindings.get(record.detector_key) == record.binding_fingerprint and record.kind == "known"
-            status = "current" if exact and monitoring_enabled else "retained_unverified" if exact else "orphan"
+            if not exact:
+                status = "orphan"
+            elif monitoring_enabled and record.detector_key in current_detectors:
+                status = "current"
+            else:
+                status = "retained_unverified"
             detail = dict(record_id=record.record_id, detector_key=record.detector_key,
                 symptom_id=record.symptom_id, fault_id=record.fault_id, incident_id=record.incident_id,
                 hazard=record.hazard, source_entity_id=record.entity_id, profile=record.profile_id,
