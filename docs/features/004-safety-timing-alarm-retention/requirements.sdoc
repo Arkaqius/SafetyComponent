@@ -38,7 +38,7 @@ UID: F004-STK-001
 LAYER: STAKEHOLDER
 KIND: QUALITY
 TITLE: Receive timely weather warnings
-STATEMENT: An operator shall receive a weather-exposure warning within the existing 120-second usable-input response budget, or be shown an explicit notification failure while the hazard remains active.
+STATEMENT: Within the existing 120-second usable-input response budget, the system shall obtain confirmed acceptance of the weather-exposure warning by Home Assistant or record an explicit notification failure visible to the operator while the hazard remains active.
 VERIFICATION: Stakeholder verification: in a simulated weather/open-aperture scenario, identify the warning and its affected opening by 120 seconds, or identify the delivery failure without interpreting it as a cleared hazard.
 
 [REQUIREMENT]
