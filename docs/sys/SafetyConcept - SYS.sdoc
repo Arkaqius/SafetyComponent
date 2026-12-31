@@ -3265,7 +3265,7 @@ A single detector shall suffice to activate its hazard fault; all contributing d
 [SYSTEM_REQUIREMENT]
 UID: SYS-SR-IEHM-010
 STATEMENT: >>>
-SET shall persist until fresh authoritative clear evidence satisfies the rule-specific recovery duration. Acknowledgement, unknown/unavailable inputs, removal of a configured detector, restart, hush/test state or receipt of old data shall not constitute HEAL.
+SET shall persist until fresh authoritative clear evidence satisfies the rule-specific recovery duration or an authorized, validated applied configuration removes that detector binding and its retirement is durable. Acknowledgement, unknown/unavailable inputs, detector retirement, restart, hush/test state or receipt of old data shall not constitute HEAL. Retirement shall remove only the deleted binding's current alarm and detector fault contributions, preserve incident history and expose the loss of coverage.
 <<<
 
 [SYSTEM_REQUIREMENT]
@@ -3300,7 +3300,7 @@ RELATIONS:
 [SYSTEM_REQUIREMENT]
 UID: SYS-SR-IEHM-013
 STATEMENT: >>>
-Active incident identity, contributing symptoms, qualifying evidence, authoritative clear ordering and consumed deadlines shall survive reload/restart in bounded atomic storage. Retained assertions shall be reconciled on startup, reconnect and coverage recovery. Corruption, clock uncertainty or missing state shall produce explicit unknown/degraded supervision rather than an authoritative clear.
+Active incident identity, contributing symptoms, qualifying evidence, authoritative clear ordering and consumed deadlines shall survive reload/restart in bounded atomic storage. Retained assertions and durable detector retirements shall be reconciled on startup, reconnect and coverage recovery. Stale assertions shall not reactivate retired contributions. Corruption, clock uncertainty or missing state shall produce explicit unknown/degraded supervision rather than an authoritative clear.
 <<<
 
 [SYSTEM_REQUIREMENT]
@@ -3324,7 +3324,7 @@ Hazard-specific advice shall prioritize life safety and avoid generic ventilatio
 [SYSTEM_REQUIREMENT]
 UID: SYS-SR-IEHM-017
 STATEMENT: >>>
-Neither the component nor shared notification adapters shall switch unapproved electrical outputs during a flammable-gas incident, including light restoration after another fault clears. A separately persisted switching-inhibition latch shall survive detector HEAL and require explicit authorized clearance under a reviewed installation policy. Native alarms shall remain independent; approved local annunciation shall remain independent of mobile delivery.
+Neither the component nor shared notification adapters shall switch unapproved electrical outputs during a flammable-gas incident, including light restoration after another fault clears. Separately persisted switching inhibition shall survive detector HEAL until authorized clearance under a reviewed installation policy or durable retirement of the exact detector binding that contributed the restriction. Other and unattributed gas restrictions shall remain effective. Retirement shall issue no output command. Native alarms shall remain independent; approved local annunciation shall remain independent of mobile delivery.
 <<<
 
 [SYSTEM_REQUIREMENT]

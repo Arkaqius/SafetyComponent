@@ -2202,7 +2202,7 @@ validators and deterministic clock
 [REQUIREMENT]
 UID: SWR-IEHM-017
 STATEMENT: >>>
-Bounded versioned atomic `InternalEnvironmentStateStore` outside the deployment tree shall retain active symptom/incident IDs, cause ledger, channel clear-order watermarks, gas switching-inhibition state, pending evidence and timing debt. Source history shall remain historical after restore, and downtime shall not count as observed healthy samples. Owner-level restoration shall preserve orphan active assertions and independent gas restrictions before initial fault/global publication even when the component is disabled. Removal/rebinding shall not erase or transfer recovery authority. Failed SET shall preserve in-memory danger; failed CLEAR shall deny HEAL/release.
+Bounded versioned atomic `InternalEnvironmentStateStore` outside the deployment tree shall retain active symptom/incident IDs, cause ledger, channel clear-order watermarks, gas switching-inhibition state, pending evidence and timing debt. Source history shall remain historical after restore, and downtime shall not count as observed healthy samples. Before initial fault/global publication, owner-level restoration shall apply durable detector retirements and preserve all other unresolved active assertions and restrictions even when the component is disabled. An authorized, validated applied removal shall retire that binding's alarm, detector fault and gas-inhibition contributions atomically, recording evidence sufficient to reject stale restoration. Source loss, incomplete configuration, disable and rebind shall not retire or transfer authority. Failed SET shall preserve in-memory danger. Failed CLEAR or retirement shall preserve active contributions.
 <<<
 RESPONSIBLE_ELEMENT: >>>
 component persistence
@@ -2247,7 +2247,7 @@ guidance policy integration
 [REQUIREMENT]
 UID: SWR-IEHM-022
 STATEMENT: >>>
-Shared LocalAnnunciator activation, level changes and restoration shall check hazard/installation output eligibility across all active incidents and a separately persisted gas switching-inhibition latch. That latch shall precede gas notification dispatch, survive HEAL/restart and require explicit authorized clearance under the reviewed installation policy. Blocking unapproved outputs shall not block mobile delivery or autonomous detectors.
+Shared LocalAnnunciator activation, level changes and restoration shall check hazard/installation output eligibility across all active incidents and separately persisted gas switching-inhibition contributions. Each contribution shall precede gas notification dispatch and survive HEAL/restart until explicit authorized clearance under the reviewed installation policy or durable retirement of its detector binding. Unattributed gas history and other contributors shall remain effective. Retirement shall issue no output or restoration command. Blocking unapproved outputs shall not block mobile delivery or autonomous detectors.
 <<<
 RESPONSIBLE_ELEMENT: >>>
 NotificationManager and LocalAnnunciator policy
