@@ -763,6 +763,11 @@ class NotificationManager:
             for pending_id, pending in list(self.pending_deliveries.items()):
                 if pending.tag == tag and pending_id != f"{tag}:active":
                     del self.pending_deliveries[pending_id]
+        deadline = now + self.notification_config["retry"]["deadlines_seconds"][level]
+        absolute = self._response_deadlines.get(tag) if kind in {"new", "update"} else None
+        if absolute is not None:
+            dispatcher = self.mobile_provider.dispatcher
+            deadline = min(deadline, absolute if dispatcher is None else now + absolute - dispatcher.clock())
         delivery = PendingDelivery(
             delivery_id=delivery_key,
             tag=tag,
@@ -771,8 +776,7 @@ class NotificationManager:
             message=message,
             kind=kind,
             created_at=now,
-            deadline_at=now
-            + self.notification_config["retry"]["deadlines_seconds"][level],
+            deadline_at=deadline,
             next_attempt_at=now + (1 if kind == "update" else 0),
             target_services=target_services,
             incident_id=uuid4().hex,

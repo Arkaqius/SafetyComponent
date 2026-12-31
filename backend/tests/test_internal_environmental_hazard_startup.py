@@ -51,6 +51,74 @@ def _fixture_service(service, **payload):
     return "fictional-scheduling-return"
 
 
+@pytest.mark.parametrize(("hazard", "fault_id"), [
+    ("smoke", "InternalSmokeDetected"),
+    ("flammable_gas", "InternalFlammableGasDetected"),
+    ("carbon_monoxide", "InternalCarbonMonoxideDetected"),
+])
+@pytest.mark.parametrize("completion_time", [10.0, 10.001])
+def test_indoor_warning_deadline_includes_processing_from_binary_receipt(tmp_path, hazard, fault_id, completion_time):
+    from datetime import datetime, timedelta, timezone
+
+    from .test_internal_environmental_hazard_component import _live, _snapshot
+    from .safety_lifecycle_support import FakeMonotonicClock
+
+    raw = _retention_configuration(tmp_path)
+    raw["user_config"]["notification"]["mobile"] = {"services": ["notify/fictional_indoor_target"]}
+    detector = raw["user_config"]["safety_components"]["InternalEnvironmentalHazardMonitorComponent"]["detectors"]["Fixture"]
+    detector["hazard"] = hazard
+    if hazard != "flammable_gas":
+        detector.pop("gas_identity")
+    entity = detector["entity_id"]
+    now = datetime.now(timezone.utc)
+    values = {entity: _snapshot("off", now)}
+    app = SafetyFunctions(args=raw)
+    app.get_state = lambda item, **_kwargs: values.get(item, "off")
+    app.render_template = lambda *_args, **_kwargs: "Fictional utility"
+    app.call_service = Mock(side_effect=_fixture_service)
+    install_response_fakes(app, app)
+    app.initialize()
+    drain_responses(app)
+
+    try:
+        clock = FakeMonotonicClock()
+        app.service_dispatcher.clock = clock
+        app.notify_man._clock = clock
+        monitor = app.sm_modules["InternalEnvironmentalHazardMonitorComponent"]
+        monitor._monotonic = clock
+        callbacks = []
+
+        def hold_mobile(service, **payload):
+            if service == "notify/fictional_indoor_target":
+                callbacks.append(payload["callback"])
+                return "fixture-queued"
+            return _fixture_service(service, **payload)
+
+        app.call_service.side_effect = hold_mobile
+        original_set = monitor._owner.set_alarm
+
+        def delayed_set(*args, **kwargs):
+            clock.advance(2)
+            return original_set(*args, **kwargs)
+
+        monitor._owner.set_alarm = delayed_set
+        before_alarm = values[entity]
+        values[entity] = _snapshot("on", now + timedelta(seconds=1))
+        _live(monitor, entity, before_alarm, values[entity])
+        assert app.fm.check_fault(fault_id) is FaultEvaluationStatus.FAIL
+        app.service_dispatcher.tick()
+        assert len(callbacks) == 1
+        clock.advance(completion_time - clock())
+        callbacks[0]({"success": True, "result": None})
+        app.service_dispatcher.tick()
+        tag = app.fm._generate_fault_tag(fault_id)
+        receipts = [row for row in app.notify_man.notification_history if row["tag"] == tag]
+        assert receipts[-1]["deadline_missed"] is (completion_time > 10)
+        assert app.faults[fault_id].evaluation.active
+    finally:
+        app.terminate()
+
+
 @pytest.mark.parametrize("keep_peer", [False, True])
 def test_applied_detector_removal_retires_only_its_contributions(tmp_path, keep_peer):
     from copy import deepcopy

@@ -42,6 +42,7 @@ _HAZARD_MECHANISMS = {
     "water_leak": "sm_iehm_water_leak",
 }
 _HEALTH_MECHANISM = "sm_iehm_detector_health"
+_INDOOR_LIFE_SAFETY_RESPONSE_SECONDS = 10
 _HAZARD_LABELS = {
     "smoke": "smoke",
     "flammable_gas": "flammable gas",
@@ -448,12 +449,13 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
     @evaluation_entry
     def _source_event(self, _event_name: str, data: dict[str, Any], **_kwargs: Any) -> None:
         """Use the HASS event envelope for recovery; never synthesize source order."""
+        received = self._monotonic()
         for key in self._entity_to_detectors.get(str(data.get("entity_id")), []):
             runtime = self._detectors[key]
             if runtime.authority is None:
                 continue
             observation = IndoorObservation.event(runtime.authority.binding, data,
-                session=self._receiver_session, received=self._monotonic(), received_at=self._now())
+                session=self._receiver_session, received=received, received_at=self._now())
             self._evaluate_runtime(runtime, data.get("new_state"), kinds={"alarm", "health"}, observation=observation)
 
     @evaluation_entry
@@ -467,9 +469,10 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
     ) -> None:
         """Latch the delivered assertion edge before any later state is read."""
 
+        received = self._monotonic()
         for detector_key in self._entity_to_detectors.get(entity, []):
             self._evaluate_runtime(
-                self._detectors[detector_key], new, kinds={"alarm", "health"}
+                self._detectors[detector_key], new, kinds={"alarm", "health"}, received=received,
             )
 
     @evaluation_entry
@@ -480,7 +483,11 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
         *,
         kinds: set[str],
         observation: IndoorObservation | None = None,
+        received: float | None = None,
     ) -> None:
+        received = observation.received_monotonic if observation is not None else (
+            self._monotonic() if received is None else received
+        )
         classification, normalized, observed_at = self._classify(runtime, raw)
         runtime.last_classification = classification
         runtime.last_state = normalized
@@ -494,9 +501,9 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
                     runtime.authority.new_session(self._receiver_session, connected=runtime.authority.connected)
                     runtime.authority_scope_identity = identity
                 observation = observation or IndoorObservation.snapshot(runtime.authority.binding, raw,
-                    provenance=Provenance.READBACK, session=self._receiver_session, received=self._monotonic(), received_at=self._now())
+                    provenance=Provenance.READBACK, session=self._receiver_session, received=received, received_at=self._now())
                 runtime.alarm_observation_session = observation.receiver_session
-            self._evaluate_alarm(runtime, classification, observed_at, observation)
+            self._evaluate_alarm(runtime, classification, observed_at, observation, received=received)
         if "health" in kinds and self._kind_enabled(runtime.key, "health"):
             self._evaluate_health(runtime, classification, observed_at)
         for kind in kinds:
@@ -511,9 +518,14 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
         classification: str,
         observed_at: datetime,
         observation: IndoorObservation | None,
+        *,
+        received: float,
     ) -> None:
+        response_deadline = None
         if classification == "alarm" and not runtime.alarm_active:
             runtime.incident_id = uuid4().hex
+            if runtime.config["hazard"] in {"smoke", "flammable_gas", "carbon_monoxide"}:
+                response_deadline = received + _INDOOR_LIFE_SAFETY_RESPONSE_SECONDS
         candidate = (runtime.authority.observe(observation, runtime.incident_id or "")
                      if runtime.authority is not None and observation is not None else None)
         if candidate is None:
@@ -536,7 +548,7 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
                     self._owner.history_unknown = self._owner.gas_history_unknown = True
                     self._owner.persistence_error = "positive_identity_invalid"
                 self._persistence_error = self._owner.persistence_error
-            self._publish_symptom(runtime, "alarm", FaultState.SET)
+            self._publish_symptom(runtime, "alarm", FaultState.SET, response_deadline=response_deadline)
             return
 
         if classification != "clear":
@@ -726,7 +738,8 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
         self._persist_state()
 
     def _publish_symptom(
-        self, runtime: DetectorRuntime, kind: str, state: FaultState
+        self, runtime: DetectorRuntime, kind: str, state: FaultState, *,
+        response_deadline: float | None = None,
     ) -> None:
         hazard = str(runtime.config["hazard"])
         symptom_name = self._symptom_name(
@@ -741,7 +754,7 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
                 self.record_symptom_observation(symptom_name, state)
             return
         self.symptom_states[symptom_name] = state
-        info = {
+        info: dict[str, Any] = {
             "location": str(runtime.config.get("area_name", runtime.config["area_id"])),
             "detector": str(runtime.config["friendly_name"]),
             "detector_key": runtime.key,
@@ -754,6 +767,8 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
             "indoor_owner_generation": self._owner.revision,
             "indoor_incident_id": runtime.incident_id,
         }
+        if response_deadline is not None:
+            info["response_deadline_monotonic"] = response_deadline
         if hazard == "flammable_gas":
             info["gas_identity"] = str(runtime.config["gas_identity"])
             info["switching_inhibited"] = str(
