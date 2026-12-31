@@ -149,6 +149,59 @@ def test_stop_during_registration_cancels_handle_returned_after_invalidation():
     assert source.cancelled == [1]
 
 
+def test_stop_while_arming_one_shot_cancels_late_handle():
+    source, calls = Source(), []
+    scope = LifecycleScope("fixture", enabled=True)
+    scope.start()
+
+    def arm_after_stop(callback):
+        handle = source.subscribe(callback)
+        scope.stop()
+        return handle
+
+    scope.schedule("clear", arm_after_stop, lambda: calls.append("obsolete"), source.cancel)
+    source.callbacks[0]()
+    assert scope.handle_count == 0
+    assert source.cancelled == [1]
+    assert calls == []
+
+
+def test_one_shot_that_fires_before_its_handle_returns_is_not_cancelled():
+    source, calls = Source(), []
+    scope = LifecycleScope("fixture", enabled=True)
+    scope.start()
+
+    def fire_inline(callback):
+        handle = source.subscribe(callback)
+        callback()
+        return handle
+
+    scope.schedule("clear", fire_inline, lambda: calls.append("fired"), source.cancel)
+    source.callbacks[0]()
+    assert calls == ["fired"]
+    assert scope.handle_count == 0
+    assert source.cancelled == []
+
+
+def test_failed_obsolete_registration_cannot_discard_replacement_timer():
+    source, calls = Source(), []
+    scope = LifecycleScope("fixture", enabled=True)
+    scope.start()
+
+    def replace_before_error(callback):
+        source.subscribe(callback)
+        scope.schedule("clear", source.subscribe, lambda: calls.append("current"), source.cancel)
+        raise RuntimeError("obsolete registration failed")
+
+    with pytest.raises(RuntimeError, match="obsolete registration failed"):
+        scope.schedule("clear", replace_before_error, lambda: calls.append("obsolete"), source.cancel)
+    assert scope.handle_count == 1
+    for callback in source.callbacks:
+        callback()
+    assert calls == ["current"]
+    assert scope.handle_count == 0
+
+
 def test_mechanism_construction_never_infers_entity_from_descriptive_metadata():
     class App:
         def __init__(self):
