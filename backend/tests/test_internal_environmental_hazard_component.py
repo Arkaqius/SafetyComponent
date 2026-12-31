@@ -166,6 +166,10 @@ def _expire(component, key):
     candidate = component._detectors[key].authority.candidate
     assert candidate is not None
     component._alarm_clear_elapsed(detector_key=key, candidate_token=candidate.token)
+    _finish_storage(component)
+
+
+def _finish_storage(component):
     executor = component.hass_app._indoor_test_executor
     # Finish only storage: no source/qualification timer or wall time advances.
     for _ in range(5):
@@ -337,36 +341,59 @@ def test_state_event_latches_alarm_edge_without_rereading_newer_clear() -> None:
     assert component._detectors["BathroomFlammableGas"].alarm_active is True
 
 
-def test_authoritative_clear_requires_full_profile_interval() -> None:
+@pytest.mark.parametrize("final_state", ["off", "unavailable", "on"])
+def test_authoritative_clear_requires_full_interval_and_current_durable_ack(final_state: str) -> None:
     now = datetime(2026, 9, 13, 10, 0, tzinfo=timezone.utc)
     states = {
         GAS_ENTITY: _snapshot("on", now),
         CO_ENTITY: _snapshot("off", now),
     }
-    component, _hass_app, events = _build_component(states, now=now)
+    component, hass_app, events = _build_component(states, now=now)
+    runtime = component._detectors["BathroomFlammableGas"]
     mechanism = component.safety_mechanisms[
         "InternalEnv_flammable_gas_BathroomFlammableGas"
     ]
     component.sm_iehm_flammable_gas(mechanism)
+    _finish_storage(component)
+    executor = hass_app._indoor_test_executor
+    writes_before_clear = len(executor.jobs)
 
     clear_at = now + timedelta(seconds=1)
-    states[GAS_ENTITY] = _snapshot("off", clear_at)
+    states[GAS_ENTITY] = _snapshot("off", now - timedelta(days=1))
     component._now = lambda: clear_at  # type: ignore[method-assign]
     component.sm_iehm_flammable_gas(mechanism)
-    assert component._detectors["BathroomFlammableGas"].alarm_active is True
+    assert runtime.alarm_active
+    assert runtime.authority.candidate is None
+
+    states[GAS_ENTITY] = _snapshot("off", clear_at)
     component._monotonic = lambda: 1.0
     _live(component, GAS_ENTITY, _snapshot("on", now), states[GAS_ENTITY])
+    candidate = runtime.authority.candidate
+    assert candidate is not None
     component._monotonic = lambda: 30.999
     _expire(component, "BathroomFlammableGas")
-    assert component._detectors["BathroomFlammableGas"].alarm_active is True
+    assert runtime.alarm_active
+    assert len(executor.jobs) == writes_before_clear
 
     component._now = lambda: clear_at + timedelta(seconds=30)  # type: ignore[method-assign]
     component._monotonic = lambda: 31.0
-    _expire(component, "BathroomFlammableGas")
+    component._alarm_clear_elapsed(detector_key=runtime.key, candidate_token=candidate.token)
+    assert runtime.clear_pending
+    assert runtime.alarm_active
+    assert _event(events, mechanism.name)["state"] == FaultState.SET
+    assert len(executor.jobs) == writes_before_clear + 1
+    assert not executor.jobs[-1][0].done()
 
-    assert component._detectors["BathroomFlammableGas"].alarm_active is False
-    assert _event(events, mechanism.name)["state"] == FaultState.CLEARED
-    assert component._detectors["BathroomFlammableGas"].gas_switching_inhibited is True
+    if final_state != "off":
+        states[GAS_ENTITY] = _snapshot(final_state, component._now())
+    _finish_storage(component)
+
+    assert runtime.alarm_active is (final_state != "off")
+    assert _event(events, mechanism.name)["state"] == (
+        FaultState.CLEARED if final_state == "off" else FaultState.SET
+    )
+    assert runtime.gas_switching_inhibited
+    assert all(call.args and call.args[0] == "mqtt/publish" for call in hass_app.call_service.call_args_list)
 
 
 @pytest.mark.parametrize("hazard", ["smoke", "flammable_gas", "carbon_monoxide", "water_leak"])
