@@ -112,6 +112,9 @@ def test_immutable_response_replay_is_deduplicated_per_consumer(fault_manager):
     assert events[-1].revision == first.revision + 1
     assert first.state == FaultState.SET
     assert events[-1].state == FaultState.CLEARED
+    latest = events[-1]
+    fault_manager.event_bus.publish_response(first)
+    assert events == [first, latest]
 
 
 def test_immutable_event_bounds_omit_detail_without_losing_alarm():

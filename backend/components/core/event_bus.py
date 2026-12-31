@@ -164,8 +164,8 @@ class EventBus:
                 elif legacy:
                     callback(**legacy)
             except Exception as exc:
-                if not token.isolated:
-                    raise
+                # Committed fault responses isolate every consumer, including
+                # legacy handlers registered through subscribe().
                 self._admission_failed(token, exc)
 
     def _admission_failed(self, token: Subscription, exc: Exception) -> None:
