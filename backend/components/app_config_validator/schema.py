@@ -64,6 +64,7 @@ class AppPolicy(StrictBaseModel):
     validation: ValidationSettings = Field(default_factory=ValidationSettings)
     calibration: CalibrationSettings = Field(default_factory=CalibrationSettings)
     external_hazard_policy: ExternalHazardPolicy | None = None
+    explicit_indoor_inventory: bool = Field(default=False, strict=True)
     faults: Dict[str, Dict[str, Any]]
     fault_evidence: FaultEvidenceConfig
 

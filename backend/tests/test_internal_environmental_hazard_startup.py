@@ -51,6 +51,90 @@ def _fixture_service(service, **payload):
     return "fictional-scheduling-return"
 
 
+@pytest.mark.parametrize("keep_peer", [False, True])
+def test_applied_detector_removal_retires_only_its_contributions(tmp_path, keep_peer):
+    from copy import deepcopy
+    from datetime import datetime, timezone
+
+    from components.core.sqlite_state_store import SqliteStateDatabase
+    from components.safetycomponents.internal_environmental_hazard.state_store import commissioned_checkpoint
+    from .fixtures.hass_fixture import mqtt_json_payloads, mqtt_topic_for
+
+    raw = _retention_configuration(tmp_path)
+    raw["app_config"]["calibration"]["entity_monitor"]["startup_grace_seconds"] = 0
+    detectors = raw["user_config"]["safety_components"]["InternalEnvironmentalHazardMonitorComponent"]["detectors"]
+    if keep_peer:
+        detectors["Peer"] = {**detectors["Fixture"], "entity_id": "binary_sensor.peer", "friendly_name": "Peer gas detector"}
+    hazard_fault = "InternalFlammableGasDetected"
+    health_fault = "InternalEnvironmentalDetectorUnavailable"
+
+    def start(args, alarm_state, *, first=False):
+        app = SafetyFunctions(args=args)
+        if first:
+            app._indoor_initial_checkpoint = commissioned_checkpoint(
+                "fictional-removal-installation", datetime(2026, 11, 16, tzinfo=timezone.utc),
+            )
+        app.get_state = lambda entity, **_kwargs: alarm_state if entity in {"binary_sensor.fixture", "binary_sensor.peer"} else "off"
+        app.render_template = lambda *_args, **_kwargs: "Fictional utility"
+        app.call_service = Mock(side_effect=_fixture_service)
+        install_response_fakes(app, app)
+        app.initialize()
+        drain_responses(app)
+        return app
+
+    first = start(deepcopy(raw), "on", first=True)
+    assert first.indoor_state_owner.gas_inhibited
+    assert first.fm.check_fault(hazard_fault) is FaultEvaluationStatus.FAIL
+    monitor = first.sm_modules["InternalEnvironmentalHazardMonitorComponent"]
+    monitor._publish_symptom(monitor._detectors["Fixture"], "health", FaultState.SET)
+    assert first.fault_evidence.get(health_fault)["active"]
+    assert first.notify_man.local_annunciator.snapshot()["switching_inhibited"]
+    first.terminate()
+
+    evidence_file = raw["app_config"]["fault_evidence"]["state_file"]
+    journal_store = SqliteStateDatabase(tmp_path / "safety_state.sqlite3").store("fault_evidence_state", evidence_file)
+    notification_file = raw["user_config"]["notification"]["persistence"]["state_file"]
+    notification_store = SqliteStateDatabase(tmp_path / "safety_state.sqlite3").store("notification_state", notification_file)
+    stale_journal = journal_store.load()
+    stale_notifications = notification_store.load()
+    assert stale_notifications["local_annunciator"]["switching_inhibited"]
+    detectors.pop("Fixture")
+    restarted = start(deepcopy(raw), "off")
+    try:
+        summary = mqtt_json_payloads(restarted, mqtt_topic_for("sensor.internal_environment_summary", "attributes"))
+        assert summary and summary[0]["retained_active_hazards"] == int(keep_peer)
+        assert summary[0]["gas_switching_inhibited"] is keep_peer
+        assert {item.entity_id for item in restarted.indoor_state_owner.records.values() if item.alarm_active} == (
+            {"binary_sensor.peer"} if keep_peer else set()
+        )
+        if keep_peer:
+            assert restarted.fm.faults[hazard_fault].evaluation.active
+        archived_health = restarted.fault_evidence.get(health_fault)
+        assert archived_health["active"] is False
+        assert archived_health["freeze_frame"]["last_reason"] == "detector_removed"
+        assert archived_health["freeze_frame"]["last_valid_pass_at"] is None
+        assert restarted.notify_man.local_annunciator.snapshot()["switching_inhibited"] is keep_peer
+        if not keep_peer:
+            assert restarted.fm._generate_fault_tag(hazard_fault) not in restarted.notify_man.active_notification
+        assert not any(
+            call.args and call.args[0].startswith(("light/", "switch/", "fan/", "valve/"))
+            for call in restarted.call_service.call_args_list
+        )
+    finally:
+        restarted.terminate()
+    # Simulate a crash after the indoor commit but before the old journal is replaced.
+    journal_store.save(stale_journal)
+    notification_store.save(stale_notifications)
+    again = start(deepcopy(raw), "off")
+    try:
+        assert again.indoor_state_owner.gas_inhibited is keep_peer
+        assert sum(item.alarm_active for item in again.indoor_state_owner.records.values()) == int(keep_peer)
+        assert again.fault_evidence.get(health_fault)["active"] is False
+        assert again.notify_man.local_annunciator.snapshot()["switching_inhibited"] is keep_peer
+    finally:
+        again.terminate()
+
+
 @pytest.mark.parametrize("mode", ["removed", "rebound", "profile_changed", "disabled", "empty", "combined_owners"])
 def test_original_indoor_incident_and_gas_latch_precede_first_output_after_removal(tmp_path, mode):
     from datetime import datetime, timezone

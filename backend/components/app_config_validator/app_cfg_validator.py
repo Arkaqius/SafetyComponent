@@ -26,7 +26,9 @@ from components.safetycomponents.internal_environmental_hazard.schema import (
     COMPONENT_NAME as INTERNAL_ENVIRONMENTAL_HAZARD_COMPONENT_NAME,
     validate_internal_environmental_hazard_config,
     InternalEnvironmentPersistence,
+    InternalEnvironmentalHazardMonitorConfig,
 )
+from components.safetycomponents.internal_environmental_hazard.observation import DetectorBinding
 from components.safetycomponents.safety_doors.schema import (
     COMPONENT_NAME as SAFETY_DOORS_COMPONENT_NAME,
     validate_safety_doors_config,
@@ -372,6 +374,17 @@ def _to_runtime(
     indoor_source = cfg.user_config.safety_components.get(INTERNAL_ENVIRONMENTAL_HAZARD_COMPONENT_NAME, {})
     runtime["app_config"]["indoor_state_policy"] = InternalEnvironmentPersistence.model_validate(
         indoor_source.get("persistence", {})).model_dump()
+    runtime["app_config"]["indoor_installation_inventory"] = None
+    if cfg.app_config.explicit_indoor_inventory and isinstance(indoor_source.get("detectors"), dict):
+        complete = InternalEnvironmentalHazardMonitorConfig.model_validate(
+            indoor_source, context={"strict_validation": strict_validation},
+        )
+        inventory: dict[str, dict[str, str | None]] = {}
+        for key, detector in complete.detectors.items():
+            profile = complete.profiles.get(detector.profile)
+            binding = DetectorBinding.from_config(key, detector.model_dump(), profile.model_dump()) if profile else None
+            inventory[key] = {"entity_id": detector.entity_id, "fingerprint": binding.fingerprint if binding else None}
+        runtime["app_config"]["indoor_installation_inventory"] = inventory
 
     enabled_components = cfg.user_config.enabled_components()
     external_enabled = EXTERNAL_HAZARD_COMPONENT_NAME in enabled_components

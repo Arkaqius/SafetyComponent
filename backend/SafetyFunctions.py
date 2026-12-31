@@ -97,7 +97,8 @@ from components.safetycomponents.heating.heating_system_monitor_component import
 )
 from components.safetycomponents.heating.schema import HeatingCalibration
 from components.safetycomponents.internal_environmental_hazard.state_store import (
-    INDOOR_FAULTS, MAX_BYTES as INDOOR_MAX_BYTES, IndoorStateOwner, InMemoryInternalEnvironmentStateStore, decode_checkpoint, current_launch_id,
+    INDOOR_FAULTS, INDOOR_HEALTH_FAULT, MAX_BYTES as INDOOR_MAX_BYTES, IndoorStateOwner,
+    InMemoryInternalEnvironmentStateStore, decode_checkpoint, current_launch_id,
 )
 from components.faults_manager import cfg_parser as cfg_pr
 from components.faults_manager.fault_manager import FaultManager, SYSTEM_STATE_BY_FAULT_LEVEL
@@ -240,9 +241,28 @@ class SafetyFunctions(hass.Hass):
         self.indoor_state_owner = IndoorStateOwner(indoor_store,
             writer=self.__dict__.get("_snapshot_writers", {}).get("internal_environment_state"),
             launch_receipt=reviewed_launch or self.__dict__.get("_indoor_launch_receipt"))
-        known_faults = {item.fault_id for item in self.indoor_state_owner.records.values() if item.kind == "known"}
-        if journal_uncertain or any(fault_id in prior_records and fault_id not in known_faults for fault_id in INDOOR_FAULTS.values()):
+        indoor_owner = self.indoor_state_owner
+        known_faults = {item.fault_id for item in indoor_owner.records.values() if item.kind == "known"}
+        unexplained_journal = False
+        for fault_id in INDOOR_FAULTS.values():
+            if fault_id not in prior_records or fault_id in known_faults:
+                continue
+            entry = prior_records[fault_id]
+            frame = entry.get("freeze_frame") if isinstance(entry, Mapping) else None
+            if isinstance(frame, Mapping) and (
+                indoor_owner.covers_retired_journal(fault_id, frame)
+                or (entry.get("active") is False and frame.get("last_reason") == "detector_removed")
+            ):
+                continue
+            unexplained_journal = True
+        if journal_uncertain or unexplained_journal:
             self.indoor_state_owner.history_unknown = self.indoor_state_owner.gas_history_unknown = True
+        if indoor_policy["enabled"]:
+            indoor_owner.prepare_inventory(
+                self.runtime_config["app_config"]["indoor_installation_inventory"],
+                None if journal_uncertain else prior_records,
+                notification_faults=self._indoor_notification_references() if indoor_owner.retirements else frozenset(),
+            )
         self.indoor_state_owner.establish_session()
         self._root_scope.declare("indoor:durability", CancellationKind.TIMER,
             lambda cb: self.run_every(cb, "now", 1), self._drain_indoor_owner, self.cancel_timer)
@@ -474,6 +494,17 @@ class SafetyFunctions(hass.Hass):
             max_total_bytes=evidence_cfg["max_total_bytes"], log=self.log,
             diagnostics_observer=self.self_diagnostics.record_app_cause,
             schedule_flush=lambda callback, delay: self.run_in(lambda **_: callback(), delay))
+        retired_indoor_faults = {proof.fault_id for proof in indoor_owner.retirements if proof.fault_id}
+        for fault_id in (*INDOOR_FAULTS.values(), INDOOR_HEALTH_FAULT):
+            entry = self.fault_evidence.get(fault_id)
+            if not entry:
+                continue
+            frame = entry["freeze_frame"]
+            if indoor_owner.covers_retired_journal(fault_id, frame):
+                retired_indoor_faults.add(fault_id)
+                self.fault_evidence.retire_detector_contribution(fault_id)
+            elif entry["active"] is False and frame.get("last_reason") == "detector_removed":
+                retired_indoor_faults.add(fault_id)
         retained_indoor_faults = {record.fault_id for record in self.indoor_state_owner.records.values() if record.alarm_active and record.fault_id}
         retained_indoor_faults.update(fault_id for fault_id in INDOOR_FAULTS.values()
                                      if (self.fault_evidence.get(fault_id) or {}).get("active"))
@@ -645,8 +676,14 @@ class SafetyFunctions(hass.Hass):
         )
         for fault_name in retired_battery_faults:
             self.notify_man.retire_fault(self.fm._generate_fault_tag(fault_name))
+        for fault_name in retired_indoor_faults:
+            fault = self.fm.faults.get(fault_name)
+            if fault is None or not fault.evaluation.active:
+                self.notify_man.retire_fault(self.fm._generate_fault_tag(fault_name), restore_outputs=False)
         if self.indoor_state_owner.gas_inhibited:
             self.notify_man.inhibit_local_switching("active_or_unresolved_flammable_gas")
+        elif "InternalFlammableGasDetected" in retired_indoor_faults:
+            self.notify_man.release_local_inhibition("active_or_unresolved_flammable_gas")
         for component in self.sm_modules.values():
             get_inhibitions = getattr(component, "get_output_inhibitions", None)
             if callable(get_inhibitions):
@@ -1443,6 +1480,31 @@ class SafetyFunctions(hass.Hass):
         self.fm.restore_indoor_assertions(owner.records, uncertain_faults=uncertain)
         self.self_diagnostics.record_app_cause("persistence", owner.persistence_error is not None,
             detail="internal_environment_state", operation="load")
+
+    def _indoor_notification_references(self) -> frozenset[str] | None:
+        """Check which retired fault caches can still be restored from disk."""
+        persistence = self.notification_cfg["persistence"]
+        if not persistence["enabled"]:
+            return frozenset()
+        writer = self.__dict__.get("_snapshot_writers", {}).get("notification_state")
+        writer = writer or process_snapshot_writer("notification_state")
+        if writer.busy:
+            return None
+        try:
+            snapshot = self.state_database.store("notification_state", persistence["state_file"]).load()
+            tags = set(snapshot.get("active_notifications", {}))
+            tags.update(item["tag"] for item in snapshot.get("pending_deliveries", []))
+            local = snapshot.get("local_annunciator", {})
+            tags.update(local.get("active_levels", {}))
+            faults = {
+                fault_id for fault_id in (*INDOOR_FAULTS.values(), INDOOR_HEALTH_FAULT)
+                if FaultManager._generate_fault_tag(fault_id) in tags
+            }
+            if local.get("switching_inhibited") and local.get("inhibition_reason") == "active_or_unresolved_flammable_gas":
+                faults.add("InternalFlammableGasDetected")
+            return frozenset(faults)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return None
 
     def _load_heating_assertions(
         self, prior_records: Mapping[str, Any]

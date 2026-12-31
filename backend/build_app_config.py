@@ -94,6 +94,7 @@ def compile_config(
         runtime_defaults, user_config, home_assistant_config or {}
     )
     app_config = _build_app_config(validation, calibration, runtime_cfg, source)
+    app_config["explicit_indoor_inventory"] = "detectors" in source.installation.model_fields_set
     site_source = dict(user_config.get("installation", {}).get("site", {}) or {})
     merged_user_config["api_components"] = resolve_provider_bindings(
         runtime_cfg.get("providers", {}),

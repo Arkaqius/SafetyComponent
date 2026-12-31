@@ -2,15 +2,18 @@
 
 from copy import deepcopy
 import builtins
+from dataclasses import replace
+import json
 
 import pytest
 
 from components.core.snapshot_writer import SnapshotWriter
+from components.core.sqlite_state_store import SqliteStateDatabase
 from components.safetycomponents.internal_environmental_hazard.state_store import (
     InMemoryInternalEnvironmentStateStore, IndoorCheckpoint, IndoorStateOwner,
     commissioned_checkpoint, decode_checkpoint, current_launch_id,
 )
-from .safety_lifecycle_support import ControlledExecutor
+from .safety_lifecycle_support import ControlledExecutor, InlineStorageExecutor
 from .test_indoor_clear_authority import AT, binding
 from components.safetycomponents.internal_environmental_hazard.observation import ClearCandidate
 
@@ -86,6 +89,101 @@ def test_alarm_survives_failed_set_and_clear_requires_exact_successful_ack():
     assert cleared == [record.record_id]
     assert not owner.records[record.record_id].alarm_active and owner.gas_inhibited
     assert store.load()["records"][0]["gas_switching_inhibited"] is True
+
+
+def _inventory_entry(contract):
+    return {"entity_id": contract.entity_id, "fingerprint": contract.fingerprint}
+
+
+def test_legacy_inventory_baseline_and_failed_removal_keep_active_danger():
+    contract = binding("flammable_gas")
+    owner, store, executor = owner_fixture()
+    record = owner.set_alarm(contract, {}, at=AT)
+    executor.finish(1)
+    owner.drain()
+    assert owner.stop()
+    executor.finish(2)
+    owner.drain()
+    legacy = {key: value for key, value in store.load().items() if key not in {"installed", "retirements"}}
+    store.save({**legacy, "version": 2})
+
+    baseline = IndoorStateOwner(store, writer=SnapshotWriter(InlineStorageExecutor()))
+    baseline.prepare_inventory({}, {})
+    assert baseline.establish_session()
+    assert baseline.records[record.record_id].alarm_active
+    assert baseline.stop()
+    baseline.drain()
+
+    configured = IndoorStateOwner(store, writer=SnapshotWriter(InlineStorageExecutor()))
+    configured.prepare_inventory({contract.detector_key: _inventory_entry(contract)}, {})
+    assert configured.establish_session()
+    assert configured.stop()
+    configured.drain()
+
+    missing = IndoorStateOwner(store, writer=SnapshotWriter(InlineStorageExecutor()))
+    missing.prepare_inventory(None, {})
+    assert missing.establish_session()
+    assert missing.records[record.record_id].alarm_active
+    assert missing.stop()
+    missing.drain()
+
+    failing = IndoorStateOwner(store, writer=SnapshotWriter(InlineStorageExecutor()))
+    store.save = lambda _: (_ for _ in ()).throw(OSError("fictional retirement write failure"))
+    failing.prepare_inventory({}, {})
+    assert not failing.establish_session(timeout=0)
+    assert failing.records[record.record_id].alarm_active
+    assert failing.gas_inhibited
+    assert not failing.retirements
+    assert store.load()["records"][0]["alarm_active"]
+
+
+def test_repeated_detector_retirement_reuses_sqlite_space(tmp_path, record_property):
+    db_path = tmp_path / "retirement.sqlite3"
+    store = SqliteStateDatabase(db_path).store("internal_environment_state", tmp_path / "indoor.json", max_bytes=1_048_576)
+    store.save(commissioned_checkpoint("fictional-retirement-churn", AT))
+
+    def open_owner(inventory, journal, *, first=False):
+        owner = IndoorStateOwner(
+            store, writer=SnapshotWriter(InlineStorageExecutor()),
+            launch_receipt=current_launch_id() if first else None,
+        )
+        owner.prepare_inventory(inventory, journal)
+        assert owner.establish_session()
+        return owner
+
+    def close_owner(owner):
+        assert owner.stop()
+        owner.drain()
+
+    sizes = []
+    for batch in range(3):
+        for count in range(24):
+            number = batch * 24 + count
+            contract = replace(binding("flammable_gas"), detector_key=f"Fixture{number:03d}", fingerprint=f"{number:064x}")
+            owner = open_owner({contract.detector_key: _inventory_entry(contract)}, {}, first=number == 0)
+            record = owner.set_alarm(contract, {}, at=AT)
+            owner.drain()
+            journal = {record.fault_id: {"active": True, "freeze_frame": {
+                "symptom": record.symptom_id, "context": {
+                    "indoor_incident_id": record.incident_id, "indoor_owner_generation": owner.revision,
+                },
+            }}}
+            close_owner(owner)
+
+            removed = open_owner({}, journal)
+            assert not removed.records and not removed.gas_inhibited
+            assert removed.covers_retired_journal(record.fault_id, journal[record.fault_id]["freeze_frame"])
+            assert len(removed.retirements) == 1
+            close_owner(removed)
+
+            reconciled = open_owner({}, {})
+            assert reconciled.installed == {} and not reconciled.retirements
+            close_owner(reconciled)
+
+        assert len(json.dumps(store.load(), ensure_ascii=False).encode("utf-8")) <= 1_048_576
+        sizes.append(sum(path.stat().st_size for path in (db_path, db_path.with_suffix(".sqlite3-wal")) if path.exists()))
+    assert sizes[-1] <= sizes[-2], sizes
+    record_property("sqlite_and_wal_bytes_by_batch", ",".join(map(str, sizes)))
 
 
 def test_new_positive_invalidates_older_clear_ack_and_unclean_restart():

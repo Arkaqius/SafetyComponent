@@ -205,18 +205,25 @@ class NotificationManager:
                 self._started = False
                 self._persist_state()
 
-    def retire_fault(self, tag: str) -> None:
+    def retire_fault(self, tag: str, *, restore_outputs: bool = True) -> None:
         """Retire lifecycle state without asserting recovery or erasing history."""
         self._response_deadlines.pop(tag, None)
-        if tag not in self.active_notification and not any(
+        local_changed = not restore_outputs and self.local_annunciator.forget_fault(tag)
+        if not local_changed and tag not in self.active_notification and not any(
             pending.tag == tag for pending in self.pending_deliveries.values()
         ):
             return
         self.active_notification.pop(tag, None)
         self._drop_pending_for_tag(tag)
-        self._clear_local(tag)
+        if restore_outputs:
+            self._clear_local(tag)
         self._persist_state()
         self._publish_diagnostics()
+
+    def release_local_inhibition(self, reason: str) -> None:
+        """Persist a proven restriction withdrawal without restoring outputs."""
+        if self.local_annunciator.release_inhibition(reason):
+            self._persist_state()
 
     def _accept_operator_action(self, action: str, data: Mapping[str, Any]) -> bool:
         """Require explicit confirmation and bound repeated operator requests."""

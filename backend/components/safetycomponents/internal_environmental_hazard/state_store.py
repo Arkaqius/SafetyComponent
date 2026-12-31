@@ -23,6 +23,7 @@ INDOOR_FAULTS = {
     "smoke": "InternalSmokeDetected", "flammable_gas": "InternalFlammableGasDetected",
     "carbon_monoxide": "InternalCarbonMonoxideDetected", "water_leak": "WaterLeakDetected",
 }
+INDOOR_HEALTH_FAULT = "InternalEnvironmentalDetectorUnavailable"
 
 
 def current_launch_id() -> str:
@@ -137,11 +138,58 @@ class IndoorRecord(BaseModel):
         return self
 
 
+class InstalledIndoorBinding(BaseModel):
+    """Identity from the complete validated detector inventory."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    entity_id: str = Field(min_length=1, max_length=255)
+    fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class IndoorRetirement(BaseModel):
+    """Exact configuration retirement, independent of physical clear proof."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    detector_key: str = Field(min_length=1, max_length=128)
+    binding: InstalledIndoorBinding
+    generation: int = Field(ge=1)
+    incident_id: str | None = Field(default=None, max_length=128)
+    fault_id: str | None = Field(default=None, max_length=128)
+    symptom_id: str | None = Field(default=None, max_length=128)
+
+    def covers(self, fault_id: str, frame: Mapping[str, Any]) -> bool:
+        """Match a strictly older journal assertion of this exact contribution."""
+        context = frame.get("context")
+        if not isinstance(context, Mapping):
+            return False
+        generation = context.get("indoor_owner_generation")
+        if type(generation) is not int or not 0 <= generation < self.generation:
+            return False
+        if fault_id == INDOOR_HEALTH_FAULT:
+            return (frame.get("symptom") == f"InternalEnv_detector_health_{self.detector_key}"
+                    and context.get("source_entity") == self.binding.entity_id)
+        return (fault_id == self.fault_id and frame.get("symptom") == self.symptom_id
+                and self.incident_id is not None and context.get("indoor_incident_id") == self.incident_id)
+
+    def required_by(self, records: Mapping[str, Any]) -> bool:
+        """Keep proof while its journal assertion could still be restored."""
+        for fault_id in (self.fault_id, INDOOR_HEALTH_FAULT):
+            if fault_id is None:
+                continue
+            entry = records.get(fault_id)
+            if not isinstance(entry, Mapping) or entry.get("active") is not True:
+                continue
+            frame = entry.get("freeze_frame")
+            if not isinstance(frame, Mapping) or self.covers(fault_id, frame):
+                return True
+        return False
+
+
 class IndoorCheckpoint(BaseModel):
     """Strict whole-owner snapshot; current configuration does not own retention."""
 
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
-    version: Literal[2] = 2
+    version: Literal[3] = 3
     owner_session: str = Field(min_length=1, max_length=128)
     generation: int = Field(ge=0)
     clean: bool
@@ -150,6 +198,8 @@ class IndoorCheckpoint(BaseModel):
     commissioning_id: str | None = Field(default=None, min_length=1, max_length=128)
     commissioned_at: str | None = None
     records: list[IndoorRecord] = Field(max_length=MAX_RECORDS)
+    installed: dict[str, InstalledIndoorBinding] | None = None
+    retirements: list[IndoorRetirement] = Field(default_factory=list, max_length=MAX_RECORDS)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -160,6 +210,12 @@ class IndoorCheckpoint(BaseModel):
 
     @model_validator(mode="after")
     def _bounds(self) -> IndoorCheckpoint:
+        if len(self.records) + len(self.installed or {}) + len(self.retirements) > MAX_RECORDS:
+            raise ValueError("Indoor checkpoint exceeds combined record limit")
+        if any(not key or len(key) > 128 for key in self.installed or {}):
+            raise ValueError("Invalid indoor inventory key")
+        if any(item.generation > self.generation for item in self.retirements):
+            raise ValueError("Invalid indoor retirement generation")
         ids = [record.record_id for record in self.records]
         if len(set(ids)) != len(ids):
             raise ValueError("Duplicate indoor record identity")
@@ -213,6 +269,10 @@ def decode_checkpoint(raw: Mapping[str, Any]) -> IndoorCheckpoint:
                     historical_clear_at=item.get("last_authoritative_clear_at")))
         return IndoorCheckpoint(owner_session="legacy_upgrade", generation=0, clean=False,
             history_unknown=True, gas_history_unknown=True, records=records)
+    if type(raw.get("version")) is int and raw["version"] == 2:
+        if "installed" in raw or "retirements" in raw:
+            raise ValueError("Unexpected inventory in legacy indoor checkpoint")
+        return IndoorCheckpoint.model_validate({**raw, "version": 3})
     return IndoorCheckpoint.model_validate(dict(raw))
 
 
@@ -237,6 +297,11 @@ class IndoorStateOwner:
         # persistence/recovery stay unavailable until an orderly owner reload.
         self._prior_write_pending = self.writer.busy and not self.writer.wait_for_progress(5)
         self.records: dict[str, IndoorRecord] = {}
+        self.installed: dict[str, InstalledIndoorBinding] | None = None
+        self.retirements: list[IndoorRetirement] = []
+        self._pending_inventory: tuple[
+            dict[str, InstalledIndoorBinding] | None, list[IndoorRetirement], set[str]
+        ] | None = None
         self.history_unknown = self.gas_history_unknown = True
         self.commissioning_id: str | None = None
         self.commissioned_at: str | None = None
@@ -252,6 +317,8 @@ class IndoorStateOwner:
             if raw:
                 checkpoint = decode_checkpoint(raw)
                 self.records = {item.record_id: item for item in checkpoint.records}
+                self.installed = checkpoint.installed
+                self.retirements = checkpoint.retirements
                 self.revision = checkpoint.generation
                 self.commissioning_id, self.commissioned_at = checkpoint.commissioning_id, checkpoint.commissioned_at
                 continuity = prior_witness == (storage_identity, checkpoint.owner_session)
@@ -280,8 +347,14 @@ class IndoorStateOwner:
 
     def checkpoint(self, *, staged: bool = False, clean: bool = False) -> IndoorCheckpoint:
         """Build a complete bounded snapshot; never evict active records."""
+        installed, retirements, removed = (
+            self._pending_inventory if staged and self._pending_inventory is not None
+            else (self.installed, self.retirements, set())
+        )
         records = []
         for item in self.records.values():
+            if item.record_id in removed:
+                continue
             if staged and item.record_id in self._pending_clears:
                 candidate = self._pending_clears[item.record_id][1]
                 proof = IndoorClearProof(candidate_token=candidate.token, incident_id=candidate.incident_id,
@@ -293,7 +366,55 @@ class IndoorStateOwner:
             records.append(item)
         return IndoorCheckpoint(owner_session=self.session, generation=self.revision, clean=clean,
             history_unknown=self.history_unknown, gas_history_unknown=self.gas_history_unknown,
-            commissioning_id=self.commissioning_id, commissioned_at=self.commissioned_at, records=records)
+            commissioning_id=self.commissioning_id, commissioned_at=self.commissioned_at, records=records,
+            installed=installed, retirements=retirements)
+
+    def prepare_inventory(
+        self, inventory: Mapping[str, Any] | None, journal: Mapping[str, Any] | None,
+        *, notification_faults: frozenset[str] | None = frozenset(),
+    ) -> None:
+        """Stage a startup transition in the same write as the dirty marker."""
+        if self.marker_revision is not None or self._prior_write_pending or journal is None:
+            return
+        if notification_faults is None:
+            retirements = list(self.retirements)
+        else:
+            # Notification snapshots are keyed by aggregate fault, not by
+            # detector. One marker per referenced aggregate is sufficient
+            # for that cache. The evidence journal still needs exact proofs.
+            notification_proofs: dict[str, IndoorRetirement] = {}
+            for proof in self.retirements:
+                for fault_id in (proof.fault_id, INDOOR_HEALTH_FAULT):
+                    if fault_id is not None and fault_id in notification_faults:
+                        previous = notification_proofs.get(fault_id)
+                        if previous is None or proof.generation >= previous.generation:
+                            notification_proofs[fault_id] = proof
+            retirements = [
+                proof for proof in self.retirements
+                if proof.required_by(journal) or proof in notification_proofs.values()
+            ]
+        if inventory is None and retirements == self.retirements:
+            return
+        next_inventory = ({key: InstalledIndoorBinding.model_validate(value) for key, value in inventory.items()}
+                          if inventory is not None else self.installed)
+        removed: set[str] = set()
+        if self.installed is not None and next_inventory is not None:
+            for key, binding in self.installed.items():
+                if key in next_inventory or binding.fingerprint is None:
+                    continue
+                record = next((item for item in self.records.values()
+                               if item.kind == "known" and item.detector_key == key
+                               and item.binding_fingerprint == binding.fingerprint), None)
+                if record is not None:
+                    removed.add(record.record_id)
+                retirements.append(IndoorRetirement(detector_key=key, binding=binding,
+                    generation=self.revision + 1, incident_id=record.incident_id if record else None,
+                    fault_id=record.fault_id if record else None, symptom_id=record.symptom_id if record else None))
+        self._pending_inventory = (next_inventory, retirements, removed)
+
+    def covers_retired_journal(self, fault_id: str, frame: Mapping[str, Any]) -> bool:
+        """Use only the committed retirement proofs for journal reconciliation."""
+        return any(proof.covers(fault_id, frame) for proof in self.retirements)
 
     def begin(self) -> None:
         """Queue dirty ownership before source registration; admission is not acknowledgement."""
@@ -322,6 +443,7 @@ class IndoorStateOwner:
                 return True
             remaining = deadline - monotonic()
             if remaining <= 0 or not self.writer.wait_for_progress(remaining):
+                self._pending_inventory = None
                 self.history_unknown = self.gas_history_unknown = True
                 self.persistence_error = "dirty_marker_unacknowledged"
                 self._enqueue()
@@ -471,6 +593,11 @@ class IndoorStateOwner:
             self.marker_durable = True
         if result.revision != self.revision:
             return []
+        if self._pending_inventory is not None:
+            self.installed, self.retirements, removed = self._pending_inventory
+            for record_id in removed:
+                self.records.pop(record_id, None)
+            self._pending_inventory = None
         # A committed snapshot proves this write, independently of whether
         # earlier safety history can be verified. Keep that in history_unknown.
         self.persistence_error = None

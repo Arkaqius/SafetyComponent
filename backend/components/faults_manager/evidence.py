@@ -551,6 +551,16 @@ class FaultEvidenceJournal:
         self._report(False, "capacity")
         self._save()
 
+    def retire_detector_contribution(self, fault_name: str) -> None:
+        """Close a matched evidence frame without claiming a passing observation."""
+        record = self.records.get(fault_name)
+        if record is None or not record["active"]:
+            return
+        record["active"] = False
+        record["freeze_frame"]["last_reason"] = "detector_removed"
+        self._active_since.pop(fault_name, None)
+        self._save()
+
     def clear(self, fault_name: str) -> None:
         """Retain the frame while recording a valid pass and ending activity."""
 
