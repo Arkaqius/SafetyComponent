@@ -4,13 +4,13 @@
 
 **Created**: 2026-11-14
 
-**Status**: Awaiting human specification review
+**Status**: Detector removal revision awaiting human specification review
 
 **Updated**: 2026-12-31
 
 **Input**: Plan feature 004 to reconcile external weather timing with the SYS
-120-second requirement and correct two critical indoor-alarm defects: historical
-clear evidence and loss of active danger/gas inhibition after configuration removal.
+120-second requirement and protect indoor alarms against historical clear evidence
+and loss of monitoring. Apply explicit detector removal to its active contributions.
 Include the backend architecture fixes for shared mechanism lifecycle, explicit
 monitored inputs and isolation between alarm processing, recovery, notifications
 and diagnostic publication.
@@ -75,23 +75,33 @@ replayed event and interrupted recovery before a valid current clear sequence.
    source-order uncertainty or a new alarm occurs, **Then** qualification is
    invalidated and obsolete callbacks cannot clear the active incident.
 
-### User Story 3 - Retain alarm and gas inhibition after removal (Priority: P1)
+### User Story 3 - Retire alarm, fault and gas inhibition on detector removal (Priority: P1)
 
-An active incident and its gas switching inhibition remain effective even when
-its detector, profile or component is disabled or removed.
+When an operator removes a detector from the applied configuration, its
+contributions to the active alarm, detector fault and gas switching inhibition
+shall be retired. A detector that is unavailable, disabled or rebound remains
+subject to the retained alarm rules.
 
-**Why this priority**: Configuration removal cannot erase a real unresolved hazard.
+**Why this priority**: Removed equipment shall stop contributing to the active
+view, while the operator can still identify unmonitored coverage and other
+active hazards or restrictions.
 
-**Independent Test**: Persist gas alarm/inhibition, restart with only CO configured
-or with the component disabled, and inspect the very first fault/global output.
+**Independent Test**: Persist an alarm, detector health fault and gas inhibition.
+Apply a configuration that removes that detector and inspect the first
+fault/global output after restart. Compare with disabling or losing contact
+with the same detector.
 
 **Acceptance Scenarios**:
 
-1. **Given** active gas danger, **When** its detector is removed, **Then** the same
-   active unevaluable incident and inhibition remain independently of current bindings.
-2. **Given** retained danger, **When** state is restored or rewritten, **Then**
-   original identity/cause and unconfirmed recovery remain; saving current detectors
-   does not delete orphan assertions.
+1. **Given** a gas detector with an alarm, a detector fault and gas inhibition,
+   **When** an authorized configuration revision removes its binding and the
+   change is durably applied, **Then** none of those contributions remains in
+   the active view. Other contributors remain independent. History records the
+   configuration removal without a hazard-clear notification or an output command.
+2. **Given** an absent source, a disabled component or a replacement under the
+   same detector key, **When** supervision resumes, **Then** unresolved danger
+   and restrictions remain unless an authorized removal of their binding was
+   durably applied. A replacement has its own recovery authority.
 3. **Given** missing/corrupt state with active journal evidence, **When** startup
    reconciles, **Then** explicit unknown danger and persistence uncertainty replace
    a fabricated healthy state without replaying commands or notifications.
@@ -149,7 +159,9 @@ entity health, heating, indoor alarms and external hazards with delayed callback
 - Off at startup after an earlier alarm; source/receiver restart during recovery.
 - Alarm -> test/hush -> off and profile-specific permissible clear transitions.
 - Device/source loss while HA retains an off value; unproven heartbeat semantics.
-- Removed detector/profile/component, renamed key or reused identity for new equipment.
+- Confirmed detector removal, a staged or failed configuration edit, and reuse of
+  the same key for replacement equipment. Disable, source loss and a profile
+  change do not establish detector removal.
 - Persistence failure during SET or CLEAR, corrupt/oversized state and late callbacks.
 - Simultaneous gas, CO, smoke, leak and weather events; multiple contributors.
 - Diagnostic publication failure before and after activation; one consumer throws.
@@ -173,7 +185,7 @@ the first identifier. The global references identify the governing
 | --- | --- | --- |
 | F004-STK-001 · FR-001–003 · SC-001 | F004-SYS-001 → F004-SW-001–003 | SG-011, SG-017, SG-018 · SYS-SR-EXT-010, SYS-SR-EXT-041, SYS-SR-EXT-051 · SWR-EXT-004, SWR-EXT-006 |
 | F004-STK-002 · FR-004–007, FR-012 · SC-002–003 | F004-SYS-002 → F004-SW-004–007, F004-SW-012, F004-SW-029 | SG-006–009 · SYS-SR-IEHM-010, SYS-SR-LEAK-002 · SWR-IEHM-014, SWR-IEHM-018, SWR-LEAK-003 |
-| F004-STK-003 · FR-008–012 · SC-004–005 | F004-SYS-003–004 → F004-SW-008–012, F004-SW-024–028, F004-SW-039 | SG-006–009 · SYS-SR-IEHM-011, SYS-SR-IEHM-013, SYS-SR-IEHM-017, SYS-SR-LEAK-001 · SWR-IEHM-007, SWR-IEHM-013, SWR-IEHM-017, SWR-IEHM-022, SWR-LEAK-002 |
+| F004-STK-003 · FR-008–012 · SC-004–005 | F004-SYS-003–004 → F004-SW-008–012, F004-SW-024–028, F004-SW-039 | SG-006–009 · SYS-SR-IEHM-010–011, SYS-SR-IEHM-013, SYS-SR-IEHM-017, SYS-SR-LEAK-001 · SWR-IEHM-007, SWR-IEHM-013–014, SWR-IEHM-017, SWR-IEHM-022, SWR-LEAK-002 |
 | F004-STK-003–004 · FR-013 · SC-004–005 | F004-SYS-005 → F004-SW-013, F004-SW-030–031, F004-SW-041 | SG-006–009 · SYS-SR-IEHM-014–016, SYS-SR-IEHM-019, SYS-SR-LEAK-003 · SWR-IEHM-019, SWR-IEHM-023, SWR-LEAK-004 |
 | F004-STK-004 · FR-016–017 · SC-007 | F004-SYS-006 → F004-SW-016–017, F004-SW-036 | SYS-SR-IEHM-020 · SWR-FLT-026–027, SWR-MQTT-007 |
 | F004-STK-004 · FR-018 · SC-008 | F004-SYS-007 → F004-SW-018, F004-SW-032–038 | SYS-SR-IEHM-020 · SWR-NOT-012, SWR-NOT-017 |
@@ -187,8 +199,9 @@ the first identifier. The global references identify the governing
   Assistant acceptance by the deadline. Device receipt is outside this timing
   measurement. A late acceptance retains the recorded deadline failure.
 - FR-012 separates durable alarm recovery from release of gas inhibition.
-  A dry leak observation cannot release a gas restriction. Missing history
-  cannot prove recovery or identify a specific new alarm.
+  Applied removal retires only the named detector's contribution. A dry leak
+  observation cannot release a gas restriction. Other contributors or unknown
+  history can still require inhibition.
 - FR-018 distinguishes queue admission from confirmed service completion.
   FR-023 keeps the final authorization check at dispatch. The shared lifecycle
   covers heating infrastructure while thermal policy stays with feature 003.
@@ -219,8 +232,10 @@ the first identifier. The global references identify the governing
 - **FR-008**: Current positive smoke/gas/CO/leak alarm evidence shall remain effective
   independently of failed clear qualification or storage; existing severities and
   hazard-specific guidance shall remain separate.
-- **FR-009**: Active symptom/incident identity, cause and gas inhibition shall survive
-  detector/profile/component removal as retained active unevaluable state.
+- **FR-009**: An authorized, validated configuration that removes a detector
+  binding shall retire that binding's alarm, detector fault and gas inhibition
+  once the retirement is durable. Disable, source loss and rebinding shall
+  preserve unresolved state.
 - **FR-010**: Owner-level restoration shall reconcile retained assertions before
   initial fault/global publication even when no indoor component is instantiated.
 - **FR-011**: Bounded atomic state shall preserve unresolved orphan records and
@@ -230,9 +245,10 @@ the first identifier. The global references identify the governing
   or an unconfigured hazard channel. A successful current write shall be reported
   independently of unverified historical continuity; gas restrictions remain
   independent of current alarm activation.
-- **FR-012**: Positive recovery and gas-inhibition release shall require their own
-  validated current evidence and necessary durable commit; acknowledgement or
-  removal is not release permission.
+- **FR-012**: Positive recovery and ordinary gas-inhibition release shall require
+  their own validated evidence and durable commit. Applied detector removal
+  retires only that detector's inhibition and does not authorize an output
+  command, physical clearance or release of any other restriction.
 - **FR-013**: Operator surfaces shall distinguish current/retained/unverified alarm,
   recovery wait, source-quality loss and persistence uncertainty with Polish UI and
   equivalent EN/PL/DE runtime labels.
@@ -284,8 +300,10 @@ the first identifier. The global references identify the governing
 - **SC-002**: No historical/replayed/off-at-startup case clears a current alarm.
 - **SC-003**: A default 30-second clear interval receives 30 seconds of new qualified
   observation; its final boundary and all interruption cases behave deterministically.
-- **SC-004**: Every detector/profile/component-removal restart case preserves active
-  incident identity and gas inhibition before the first publication.
+- **SC-004**: First publication after durable detector removal excludes the
+  removed detector's active alarm, detector fault and gas inhibition. Restart,
+  disable, rebind, incomplete configuration and failed retirement preserve
+  unresolved contributions. Older records do not reactivate retired ones.
 - **SC-005**: Failed/missing/corrupt persistence never manufactures clear or release;
   genuine positive alarm evidence and uncertainty remain visible.
 - **SC-006**: All local acceptance flows issue zero household actuator commands,

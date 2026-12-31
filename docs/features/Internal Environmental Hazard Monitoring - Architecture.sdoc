@@ -387,10 +387,16 @@ not count as observed clear/PM coverage. Corrupt, missing or incompatible state
 after prior operation shall reconcile against known active notifications and
 retain unknown recovery status, not emit HEAL. Clock rollback or unknown
 downtime shall conservatively expire uncertain coverage deadlines rather than
-grant another grace period. Removed detector configuration shall retain an
-unresolved prior incident for explicit reconciliation rather than clear it.
-Owner restoration shall run even with the component disabled or no current
-channels, before inactive-fault filtering and initial fault/global publication.
+grant another grace period. An authorized, validated applied configuration
+transition that removes a detector binding shall durably retire that binding's
+active alarm, detector fault and gas inhibition together. Retirement shall
+preserve incident history, prevent older records from restoring the contributions
+and issue no HEAL or output command. Disable, source loss, rebind and an
+incomplete or failed configuration shall preserve unresolved contributions.
+Owner restoration and reconciliation shall run even with the component disabled
+or no current channels, before inactive-fault filtering and initial fault/global
+publication. Other detector contributions and unattributed gas restrictions
+shall remain effective.
 The independent gas latch shall precede output recovery. New authoritative clear
 shall start a complete monotonic interval; cached age shall not shorten it.
 Reconnect and source-order uncertainty shall invalidate qualification. Durable
@@ -573,9 +579,9 @@ STATEMENT: >>>
 | IEHM-V03 Health | Missing entity, unknown/stale state, trustworthy unchanged heartbeat versus cached state, two failed causes with one recovered, shared C-ENT ownership | SWR-IEHM-003/012 |
 | IEHM-V04 PM metrics | Units, NaN/infinity/negative values, saturation/lower bound, irregular samples, duplicates, gaps, window boundaries, minimum coverage and distinct short/long policies | SWR-IEHM-008/009/010/011 |
 | IEHM-V05 Recovery | Transient clear, exact clear boundary, invalid during recovery, hush/test, two active detectors and only one clear, acknowledgement without HEAL | SWR-IEHM-013/014/015 |
-| IEHM-V06 Time/restart | Ten-second/60-second/600-second budgets, load starvation, repeated restart, clock shifts, lost/corrupt state, removed sensor, retained assertions on startup/reconnect, persisted clear watermark and source-epoch reset | SWR-IEHM-016/017/018/025 |
+| IEHM-V06 Time/restart | Ten-second/60-second/600-second budgets, load starvation, repeated restart, clock shifts, lost/corrupt state, durable detector removal versus disable or source loss, retained assertions on startup/reconnect, persisted clear watermark and source-epoch reset | SWR-IEHM-016/017/018/025 |
 | IEHM-V07 Evidence | SET/update/HEAL identity, bounded allowlist, target retries, accepted-versus-delivered, legacy journal compatibility, local time and EN/PL/DE | SWR-IEHM-019/020/023 |
-| IEHM-V08 Guidance/outputs | Concurrent PM/outdoor/smoke/gas/CO, unknown policy, gas blocks other-fault light activation/restoration, gas latch survives HEAL/restart until explicit valid clearance, stale eligibility, independent approved annunciation/mobile and no re-entry claim | SWR-IEHM-021/022 |
+| IEHM-V08 Guidance/outputs | Concurrent PM/outdoor/smoke/gas/CO, unknown policy, gas blocks other-fault light activation/restoration, gas latch survives HEAL/restart until authorized clearance or durable detector removal, surviving independent restrictions, stale eligibility, independent approved annunciation/mobile and no re-entry claim | SWR-IEHM-021/022 |
 | IEHM-V09 Configuration/boundary | Disabled/unsupported coverage, invalid profiles/timing/windows, no implicit detector after deletion, zero detector/fan/purifier/valve/lock/window/HVAC commands | SWR-IEHM-024/025 |
 
 | SYS requirement | SSRD refinement |

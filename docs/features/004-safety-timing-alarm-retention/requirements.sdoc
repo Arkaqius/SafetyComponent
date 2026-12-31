@@ -53,9 +53,9 @@ VERIFICATION: Stakeholder verification: observe a fresh alarm followed by an old
 UID: F004-STK-003
 LAYER: STAKEHOLDER
 KIND: FUNCTIONAL
-TITLE: Retain danger and restrictions after removal
-STATEMENT: Residents shall retain unresolved indoor danger and independent gas switching inhibition after detector, profile or component removal or disabling, with the retained state distinguishable from current monitoring.
-VERIFICATION: Stakeholder verification: inspect the first displayed state after restarting a fictional installation with its active gas detector removed or component disabled; identify retained danger, unverified monitoring and the independent switching restriction.
+TITLE: Retire active contributions of a removed detector
+STATEMENT: Residents shall see a removed indoor detector's alarm, detector fault and gas-inhibition contribution retired after the authorized configuration change is durably applied, while other active contributors and loss of monitoring coverage remain visible.
+VERIFICATION: Stakeholder verification for F004-STK-003: compare removed and disabled gas-detector scenarios, each with a separate active contributor. After durable removal, identify the absent active contributions and retained history for the removed detector. Confirm that disabling alone retains the contributions and no scenario presents removal as physical recovery.
 
 [REQUIREMENT]
 UID: F004-STK-004
@@ -109,9 +109,9 @@ UID: F004-SYS-003
 LAYER: SYS
 KIND: FUNCTIONAL
 SAFETY_GOALS: SG-006, SG-007, SG-008, SG-009
-TITLE: Preserve active indoor assertions
-STATEMENT: The system shall preserve current positive indoor alarm evidence and unresolved retained incident identity independently of storage failure, current configuration bindings and component enablement, reconciling retained danger before initial fault/global publication.
-VERIFICATION: System verification: inject failed SET storage, detector/profile removal, rebinding, empty current bindings and disabled component startup; verify independent contributors, original known identities and retained active unevaluable state before the first publication.
+TITLE: Reconcile active indoor contributions with applied detector removal
+STATEMENT: Before initial fault/global publication the system shall restore unresolved indoor alarms and detector faults except for a binding whose removal is proven by an authorized, validated transition between applied configurations and a durable retirement record for that binding. Retire only that binding's active contributions.
+VERIFICATION: System verification: compare a durable removal with disabled or rebound equipment, an incomplete or failed configuration load, a valid applied empty detector list and failed storage. Capture first publication and verify that stale journals cannot reactivate a retired contribution. Other active contributions, original history and unverified coverage remain observable.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-STK-003
@@ -123,8 +123,8 @@ LAYER: SYS
 KIND: CONSTRAINT
 SAFETY_GOALS: SG-007
 TITLE: Preserve independent gas switching restrictions
-STATEMENT: The system shall retain gas switching inhibition independently of alarm activation or HEAL and shall release it only under the existing reviewed installation clearance policy with explicit authorized evidence and required durable acknowledgement.
-VERIFICATION: System verification: clear or acknowledge an alarm, remove its configuration, restart with uncertain history and fail a required write; inhibition remains without synthesizing confirmed physical gas, issuing an off/reset command or granting output permission.
+STATEMENT: The system shall retain gas switching inhibition independently of alarm activation or HEAL. It shall remove a detector's attributable contribution only after own authorized durable clearance or after durable retirement of that detector binding. It shall preserve other contributors and inhibition from unresolved gas history.
+VERIFICATION: System verification: retire a sole known contributor and then one of two contributors. Verify the attributable restriction is absent only after durable retirement and aggregate inhibition remains for other or unknown contributors. Compare acknowledgement, HEAL, disable and failed commit cases. All cases issue zero output commands as a consequence of retirement.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-STK-003
@@ -314,9 +314,9 @@ RELATIONS:
 UID: F004-SW-009
 LAYER: SW
 KIND: FUNCTIONAL
-TITLE: Retain orphan incident identity
-STATEMENT: The indoor assertion owner shall retain unresolved known symptom/fault/incident identity, original cause/binding/profile identity and independent gas inhibition after detector/profile/component removal, disabling or rebinding as active unevaluable retained state, without transferring recovery authority to replacement equipment.
-VERIFICATION: Integration: persist danger, remove or rename/rebind its detector, reuse its key/friendly name, disable its profile/component and restore with only another hazard configured; original known identities and inhibition survive save/reload and current bindings cannot clear the orphan.
+TITLE: Retire contributions of an explicitly removed detector binding
+STATEMENT: The indoor assertion owner shall retire a detector's active alarm, detector fault and gas inhibition together when a validated, authorized applied configuration transition removes its binding. The transition shall durably preserve the old identity and removal reason as history without emitting a physical HEAL event, granting output commands or transferring recovery authority.
+VERIFICATION: Integration: remove one active detector from the applied configuration, including a case where removal leaves an empty detector list. Verify all three active contributions retire together and old history remains readable. Compare unsaved drafts, failed writes, lost source, profile change, same-key replacement and disabled component. Reusing the removed key or replaying an old journal cannot transfer or restore its retired contributions.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-SYS-003
@@ -327,8 +327,8 @@ UID: F004-SW-010
 LAYER: SW
 KIND: FUNCTIONAL
 TITLE: Restore owners before initial publication
-STATEMENT: Runtime bootstrap shall reconcile trusted retained indoor fault definitions and assertions before inactive-fault filtering and initial fault/global publication, and restore gas restrictions before output recovery, even when no indoor component is instantiated.
-VERIFICATION: Integration: capture the first registration/publication and eligible output-policy evaluation with a removed gas detector, disabled component or empty bindings. Include retained heating and indoor gas together; each owner retains its own assertions and neither filters or overwrites the other.
+STATEMENT: Runtime bootstrap shall reconcile durable retirement and other trusted retained indoor contributions before inactive-fault filtering and initial fault/global publication, and apply remaining restrictions before output recovery, even when no indoor component is instantiated.
+VERIFICATION: Integration: capture first publication and first output-policy evaluation after detector removal, component disable and an invalid configuration load. Restart or interrupt a retirement write and replay old journal entries. Verify retirement applies only when durable and does not change retained heating or external hazard contributions.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-SYS-003
@@ -339,8 +339,8 @@ UID: F004-SW-011
 LAYER: SW
 KIND: CONSTRAINT
 TITLE: Bound atomic indoor owner state
-STATEMENT: The indoor owner store shall retain unresolved records and authoritative clear ordering in a versioned atomic internal_environment_state checkpoint limited to 4096 records and a 1 MiB UTF-8 envelope, validating bounded fields rather than silently discarding active assertions on overflow.
-VERIFICATION: Unit/integration: test valid record/byte limits and one over each limit, corrupt/oversized values, failed replacement and atomic old/new snapshot visibility; overflow is explicit, previous durable state remains readable and current in-memory danger remains active.
+STATEMENT: The indoor owner store shall atomically retain unresolved records, authoritative clear ordering and any retirement evidence needed to reject older activation records in a versioned internal_environment_state checkpoint limited to 4096 records and a 1 MiB UTF-8 envelope.
+VERIFICATION: Unit/integration: test valid record/byte limits and one over each limit, corrupt/oversized values, failed replacement and atomic old/new snapshot visibility. Failure leaves previous durable state readable and cannot retire active in-memory contributions.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-SYS-003
@@ -498,8 +498,8 @@ UID: F004-SW-024
 LAYER: SW
 KIND: CONSTRAINT
 TITLE: Retain and release gas inhibition independently
-STATEMENT: The indoor owner and output policy shall install retained gas inhibition before gas response dispatch and preserve it through detector HEAL, acknowledgement, removal and restart; release shall require its own reviewed authorized current clearance evidence and necessary durable commit.
-VERIFICATION: Integration: acknowledge/clear/remove a gas detector and restore only a cleared alarm journal; the independent latch remains. Fail clearance persistence and assert no release or unapproved on/off/restoration call, while independent mobile/native detector paths remain available.
+STATEMENT: The indoor owner and output policy shall install gas inhibition before gas response dispatch and preserve it through detector HEAL, acknowledgement and restart unless separate authorized clearance or durable detector retirement removes that exact contribution. Unattributed gas history and every unrelated restriction shall continue to inhibit switching as applicable.
+VERIFICATION: Integration: acknowledge or clear a gas detector, apply its explicit removal with and without durable acknowledgement, and restart with an older alarm journal. Verify exact contribution removal, preserve unknown and other-detector inhibition, and observe zero on/off or restoration calls from retirement.
 RELATIONS:
 - TYPE: Parent
   VALUE: F004-SYS-004
