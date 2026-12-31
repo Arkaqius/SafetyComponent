@@ -215,21 +215,25 @@ class LifecycleScope:
             return self._handles[key].value
         handle = CancellationHandle(registration.kind, registration.cancel)
         self._handles[key] = handle
+        fired = False
 
         def deliver(*args: Any, **kwargs: Any) -> Any:
+            nonlocal fired
             if self._handles.get(key) is not handle:
                 return None
             if once:
+                fired = True
                 self._handles.pop(key)
             return registration.callback(*args, **kwargs)
 
         try:
             guarded = wraps(registration.callback)(self.guard(deliver))
             handle.value = registration.register(guarded)
-            if not once and self._handles.get(key) is not handle and handle.value is not None:
+            if not fired and self._handles.get(key) is not handle and handle.value is not None:
                 self._cancel_resource(handle)
         except Exception:
-            self._handles.pop(key, None)
+            if self._handles.get(key) is handle:
+                self._handles.pop(key)
             raise
         return handle.value
 
