@@ -47,6 +47,21 @@ def test_stalled_storage_and_mobile_target_do_not_block_admission_or_healthy_rec
     assert manager._durable_revision > 0 and len(executor.jobs) == 2
 
 
+def test_offline_warning_keeps_receipt_based_deadline() -> None:
+    manager, _, app, transport, _, _ = build_manager()
+    manager.wan_online = False
+    app.clock.advance(2)
+    manager.notify("Fixture", 1, FaultState.SET, {"response_deadline_monotonic": 10.0}, "fixture")
+    pending = next(iter(manager.pending_deliveries.values()))
+    assert pending.deadline_at == pytest.approx(10.0)
+    app.clock.advance(8.001)
+    manager.tick()
+    assert pending.deadline_missed
+    assert manager._counters["accepted_attempts"] == 0
+    assert manager._counters["deadline_misses"] == 1
+    assert not transport.calls and "fixture" in manager.active_notification
+
+
 def test_stop_fences_actual_ingress_and_unsent_work_even_when_final_snapshot_throws():
     manager, broker, app, transport, _, _ = build_manager()
     manager.notify("Fixture", 1, FaultState.SET, {}, "fixture")
