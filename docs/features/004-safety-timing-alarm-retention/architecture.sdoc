@@ -1,0 +1,89 @@
+[DOCUMENT]
+TITLE: Feature 004 architecture decisions
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: ADR
+  FIELDS:
+  - TITLE: UID
+    TYPE: String
+    REQUIRED: True
+  - TITLE: TITLE
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONTEXT
+    TYPE: String
+    REQUIRED: True
+  - TITLE: DECISION
+    TYPE: String
+    REQUIRED: True
+  - TITLE: CONSEQUENCES
+    TYPE: String
+    REQUIRED: True
+  RELATIONS:
+  - TYPE: Parent
+    ROLE: Addresses
+- TAG: NO_ADR
+  FIELDS:
+  - TITLE: RATIONALE
+    TYPE: String
+    REQUIRED: True
+
+[ADR]
+UID: F004-ADR-001
+TITLE: Measure weather through Home Assistant acceptance
+CONTEXT: Opening and provider evidence can arrive independently. Dispatch and callback delays share the SYS budget.
+DECISION: Use the later availability instant on the monotonic clock. Qualify hazard and opening in parallel. Carry the absolute deadline through dispatch and confirm acceptance from the completion callback.
+CONSEQUENCES: A scheduler delay reduces remaining allowance. Late successful completion retains the deadline failure.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F004-SYS-001
+  ROLE: Addresses
+
+[ADR]
+UID: F004-ADR-002
+TITLE: Restore indoor assertions and gate clearing on exact evidence
+CONTEXT: Detectors and profiles can disappear while danger remains. A last-known off value and a stored clean marker can outlive their authority.
+DECISION: Restore indoor and gas ownership before initial publication. Bind clear to current profile, incident, source session and token. Require exact durable acknowledgement and a final evidence check. Keep gas release separately authorized.
+CONSEQUENCES: Restart restores unresolved danger and establishes fresh recovery observation. Unknown history keeps output restrictions without fabricating a hazard.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F004-SYS-002
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F004-SYS-003
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F004-SYS-004
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F004-SYS-005
+  ROLE: Addresses
+
+[ADR]
+UID: F004-ADR-003
+TITLE: Isolate response admission from asynchronous adapters
+CONTEXT: A shared delivery callback or diagnostic failure can delay unrelated safety responses.
+DECISION: Commit danger on its owner. Isolate consumer admission, reserve bounded service leases and completion credits before handoff, and drain validated completions on the owner. Maintain coherent desired and accepted MQTT projections and owner-specific durable snapshots.
+CONSEQUENCES: A timeout leaves the handed-off resource unresolved. Overload is explicit and existing danger stays authoritative.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F004-SYS-006
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F004-SYS-007
+  ROLE: Addresses
+
+[ADR]
+UID: F004-ADR-004
+TITLE: Share lifecycle and preserve domain ownership
+CONTEXT: The six component families differ in sources and timing. Restart can make an old subscription, timer or completion obsolete.
+DECISION: Use SafetyMechanism lifecycle and generation fencing with explicit registrations and one cancellation owner. Keep domain policies and recovery authorization with their owners. Use read-only simulation and revalidate consent at dispatch.
+CONSEQUENCES: A stopped generation contributes no new effects. Valid startup grace coalesces diagnostics while danger and restrictions remain effective.
+RELATIONS:
+- TYPE: Parent
+  VALUE: F004-SYS-008
+  ROLE: Addresses
+- TYPE: Parent
+  VALUE: F004-SYS-009
+  ROLE: Addresses
