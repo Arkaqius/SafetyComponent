@@ -18,7 +18,13 @@ For `F004-V-SW-001–003` and `F004-V-SYS-001`, run modeled and official input f
 python -m pytest -q backend/tests/test_indoor_clear_authority.py backend/tests/test_indoor_retained_state.py backend/tests/test_internal_environmental_hazard_startup.py backend/tests/test_appdaemon_indoor_event_contract.py
 ```
 
-Exercise `F004-V-SW-004–015` and `F004-V-SW-024–031` with producer event fixtures, a monotonic clock at 29.999/30 s, failed and superseded exact acknowledgements, component removal, legacy migration and restart with or without the process witness. Capture first publication, retained totals, gas restriction and locale output. Run the same journey for `F004-V-SYS-002–005` and present historical off and removed gas detector views for `F004-V-STK-002–003`.
+Exercise `F004-V-SW-004–015` and `F004-V-SW-024–031` with producer event fixtures, a monotonic clock at 29.999/30 s, failed and superseded exact acknowledgements, component disable, legacy migration and restart with or without the process witness. Capture first publication, retained totals, gas restriction and locale output. Present historical off and physical recovery for `F004-V-STK-002`.
+
+### Applied detector removal
+
+Use the configuration compiler and startup fixtures with a known applied inventory, an active gas alarm and an independently induced detector-health fault. Save an authorized configuration that removes that detector. Run the same path with an explicit empty detector map, a missing detector section, an unsaved draft, a rejected configuration, a disabled component and same-key replacement. Capture the effective inventory, durable owner generation, first MQTT active summary, fault aggregate and gas restriction. Use a second active gas detector in one scenario and only attributable gas history in another. Check that the removed detector retires only on the accepted explicit change and that no physical HEAL, notification replay or output command follows.
+
+For `F004-V-SYS-002–005` and the applicable SW cases, interrupt storage before commit and after commit before first publication. Test failed and superseded writes, stale journal activation, re-added key with fresh positive evidence and legacy migration without a prior inventory. Confirm no old incident returns and current other contributors remain active. Present the removed, disabled and rejected-change views to the operator for `F004-V-STK-003`. Keep the prior case results for unchanged behavior and record new results for the changed expectations.
 
 ## Admission, delivery and durability
 
