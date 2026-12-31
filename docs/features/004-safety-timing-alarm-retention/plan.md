@@ -43,3 +43,17 @@ See [architecture decisions](architecture.sdoc) and [design basis](research.md).
 ## Complexity tracking
 
 Use the existing storage namespace and configuration format. Evolve the owner checkpoint with migration from v1/v2 and explicit retirement evidence. Preserve runtime identifiers, raw state codes, notification semantics and existing dispatch authorization.
+
+## Storage budget
+
+The indoor checkpoint keeps its combined limit of 4096 records and 1 MiB,
+including the applied inventory and retirement proof. Replace the previous
+inventory in place. Keep only the retirement proof needed to block replay and
+put operator-readable incident history in the existing bounded history.
+
+After durable reconciliation of every journal that can restore an incident,
+discard proof that no remaining frame or pending writer can use to restore it.
+If proof cannot be discarded and would exceed a limit, report a persistence
+fault and retain the prior active state. Preserve reusable SQLite pages and
+the current shared-database maintenance policy. Measure both the database and
+WAL during repeated changes, with other namespaces held constant.
