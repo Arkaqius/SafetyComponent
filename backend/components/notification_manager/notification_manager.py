@@ -281,7 +281,10 @@ class NotificationManager:
     ) -> None:
         """Create, refresh, resolve, or remove one fault notification."""
 
-        display_name = self.presentation.problem(friendly_name, additional_info or {})
+        context = additional_info or {}
+        display_name = self.presentation.problem(friendly_name, context)
+        if fault == "ExternalWeatherExposure" and fault_status == FaultState.SET:
+            display_name = self.presentation.weather_problem(context) or display_name
         deadline = (additional_info or {}).get("response_deadline_monotonic")
         if (fault_status == FaultState.SET and isinstance(deadline, (int, float))
                 and not isinstance(deadline, bool) and math.isfinite(deadline)):

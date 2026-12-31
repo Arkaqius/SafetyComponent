@@ -38,6 +38,18 @@ class NotificationPresentation:
             )
         return friendly_name or self.localizer.text("notification.problem.generic")
 
+    def weather_problem(self, context: dict[str, Any]) -> str | None:
+        """Name the hazard and the affected opening in a weather warning."""
+        hazard = context.get("hazard")
+        openings = context.get("openings")
+        if not isinstance(hazard, str) or not hazard.strip():
+            return None
+        if not isinstance(openings, str) or not openings.strip():
+            return None
+        return self.localizer.text(
+            "notification.problem.location", problem=hazard.strip(), location=openings.strip(),
+        )
+
     def title(self, problem: str, level: int, details: dict[str, Any]) -> str:
         """Put the concrete problem and location before any supporting detail."""
         location = details.get("location")
