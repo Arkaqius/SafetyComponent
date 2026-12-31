@@ -29,10 +29,12 @@ CASES = [
 ]
 
 
-def pipeline(monkeypatch, hazard, values, kind, source, dispatch=5):
+def pipeline(monkeypatch, hazard, values, kind, source, dispatch=5, *, open_after_dispatch=False):
     clock = FakeMonotonicClock()
     monkeypatch.setattr("components.safetycomponents.external_hazard.external_hazard_component.monotonic", clock)
     component, app, mqtt, _ = _component(kind, persistence=75, aq_persistence=300)
+    if open_after_dispatch:
+        app.states["binary_sensor.office_window"] = "off"
     app.run_every = lambda callback, *_args, **_kwargs: callback
     transport = CallbackServiceAdapter()
     app.call_service = transport.call_service
@@ -76,18 +78,26 @@ def pipeline(monkeypatch, hazard, values, kind, source, dispatch=5):
     assert not fault.evaluation.active
     assert component._dispatch_timing[provider].delay_seconds == dispatch
     assert runtime.dispatch_overruns == int(dispatch > 5)
+    if open_after_dispatch:
+        app.change_contact("on")
     clock.advance(74.999)
     component._evaluate_all()
     assert not fault.evaluation.active
-    clock.advance(9.001)  # 75 s qualification plus 9 s reconciliation delay.
+    # A late reconciliation in the second scenario makes the absolute cap
+    # observable independently of the notification adapter's own 30 s limit.
+    reconciliation = 9 + (dispatch + 1 if open_after_dispatch else 0)
+    clock.advance(reconciliation + 0.001)
     component._evaluate_all()
-    assert clock() == pytest.approx(dispatch + 85)
+    assert clock() == pytest.approx(dispatch + 76 + reconciliation)
     assert fault.evaluation.active and notify.active_notification
-    if clock() < 120:
+    absolute_deadline = 120 + (dispatch if open_after_dispatch else 0)
+    if clock() < absolute_deadline:
         assert notify.pending_deliveries
-        assert next(iter(broker._pending.values())).intent.deadline_at == pytest.approx(min(clock() + 30, 120))
+        assert next(iter(broker._pending.values())).intent.deadline_at == pytest.approx(
+            min(clock() + 30, absolute_deadline)
+        )
     broker.tick()
-    assert len(transport.calls) == int(clock() < 120)
+    assert len(transport.calls) == int(clock() < absolute_deadline)
     runtime.stop()
     return clock, broker, transport, notify, observer
 
@@ -122,6 +132,26 @@ def test_full_response_reports_failure_without_suppressing_danger(monkeypatch, r
     assert notify._counters["accepted_attempts"] == 0
     assert notify._counters["deadline_misses"] == 1
     assert broker.registry.quarantined_count == int(response == "stalled")
+
+
+@pytest.mark.parametrize("endpoint", [124, 125, 126])
+def test_full_response_deadline_starts_at_later_opening_availability(monkeypatch, endpoint) -> None:
+    hazard, values = CASES[1]
+    clock, broker, transport, notify, observer = pipeline(
+        monkeypatch, hazard, values, "door", "model", open_after_dispatch=True,
+    )
+    _, payload = transport.calls[0]
+    assert "niebezpieczny wiatr" in payload["title"].lower()
+    assert "Okno biura" in payload["title"]
+    clock.advance(endpoint - clock())
+    transport.complete(0, {"success": True, "result": None})
+    broker.tick()
+    assert notify.active_notification
+    assert notify._counters["accepted_attempts"] == 1
+    assert notify._counters["deadline_misses"] == int(endpoint > 125)
+    assert notify.notification_history[-1]["deadline_missed"] is (endpoint > 125)
+    if endpoint > 125:
+        assert any(call.args[:2] == ("delivery", True) for call in observer.call_args_list)
 
 
 def test_dispatch_overrun_cannot_grant_a_fresh_30_seconds_past_total_deadline(monkeypatch) -> None:
