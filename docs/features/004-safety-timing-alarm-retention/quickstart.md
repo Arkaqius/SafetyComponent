@@ -26,6 +26,15 @@ Use the configuration compiler and startup fixtures with a known applied invento
 
 For `F004-V-SYS-002–005` and the applicable SW cases, interrupt storage before commit and after commit before first publication. Test failed and superseded writes, stale journal activation, re-added key with fresh positive evidence and legacy migration without a prior inventory. Confirm no old incident returns and current other contributors remain active. Present the removed, disabled and rejected-change views to the operator for `F004-V-STK-003`. Keep the prior case results for unchanged behavior and record new results for the changed expectations.
 
+For `F004-V-SW-011`, use a temporary SQLite database and run successive
+batches of add, alarm, remove and restart cycles with new detector identities
+and other namespaces held constant. Include a crash before journal reconciliation
+and one after durable reconciliation. Record live record counts, checkpoint
+bytes and the combined database/WAL size at the same idle point after each batch.
+After warm-up, equal workloads shall reuse space without accumulating retired
+rows or growing the database and WAL with each batch. Verify the 4096-record
+and 1 MiB limits and that stale frames never reactivate a retired contribution.
+
 ## Admission, delivery and durability
 
 ```powershell
