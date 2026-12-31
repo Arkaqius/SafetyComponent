@@ -83,13 +83,16 @@ def _notify_calls(app_instance: Any) -> list[Any]:
     ]
 
 
+@pytest.mark.parametrize("isolated", [True, False])
 def test_throwing_response_consumer_does_not_block_notification_or_recovery(
-    mocked_hass_app_with_temp_component,
+    mocked_hass_app_with_temp_component, isolated,
 ):
     app, *_ = mocked_hass_app_with_temp_component
     _install_stateful_hass(app, default_mock_behaviors())
     app.initialize()
     admitted = []
+    recovery = Mock(wraps=app.reco_man.recovery)
+    app.reco_man.recovery = recovery
 
     def broken_consumer(*, fault_name, **_):
         if fault_name != "RiskyTemperature":
@@ -97,14 +100,16 @@ def test_throwing_response_consumer_does_not_block_notification_or_recovery(
         admitted.append("broken")
         raise RuntimeError("fictional consumer failure")
 
-    app.event_bus.subscribe("fault", broken_consumer, priority=-10, isolated=True)
+    app.event_bus.subscribe("fault", broken_consumer, priority=-10, isolated=isolated)
     app.event_bus.subscribe("fault", lambda **data: admitted.append("last")
                             if data["fault_name"] == "RiskyTemperature" else None, priority=100)
     app.fm.set_symptom("RiskyTemperatureOffice", {"location": "Office"})
     assert admitted == ["broken", "last"]
     assert app.event_bus.admission_failures == 1
+    assert app.event_bus.last_admission_error.endswith(":RuntimeError")
     assert app.notify_man.active_notification
     assert app.faults["RiskyTemperature"].evaluation.active
+    recovery.assert_called_once()
 
 
 def test_root_stalled_target_and_storage_leave_healthy_target_and_recovery_admission_live(
@@ -119,6 +124,16 @@ def test_root_stalled_target_and_storage_leave_healthy_target_and_recovery_admis
     clock = FakeMonotonicClock()
     app.service_dispatcher.clock = clock
     completions = []
+    recovery = Mock(wraps=app.reco_man.recovery)
+    app.reco_man.recovery = recovery
+    publish_sensor_state = app.mqtt_entities.publish_sensor_state
+
+    def publish_with_fault_failure(entity_id, *args, **kwargs):
+        if entity_id == "sensor.fault_RiskyTemperature":
+            raise RuntimeError("fictional MQTT projection failure")
+        return publish_sensor_state(entity_id, *args, **kwargs)
+
+    app.mqtt_entities.publish_sensor_state = publish_with_fault_failure
 
     def transport(service, **payload):
         callback = payload["callback"]
@@ -136,6 +151,8 @@ def test_root_stalled_target_and_storage_leave_healthy_target_and_recovery_admis
     app.fm.set_symptom("RiskyTemperatureOffice", {"location": "Office"})
     assert perf_counter() - started < 1
     assert admitted == [True] and app.faults["RiskyTemperature"].evaluation.active
+    assert app.fm.projection_failures > 0
+    recovery.assert_called_once()
     assert not app.notify_man._durable_revision
     # Deliberately leave the one storage job unfinished throughout this flow.
     for _ in range(8):
@@ -146,11 +163,18 @@ def test_root_stalled_target_and_storage_leave_healthy_target_and_recovery_admis
                and call.kwargs["data"]["tag"] == tag]
     assert len(healthy) == 1 and completions
     assert app.notify_man._counters["accepted_attempts"] >= 1
+    assert app.notify_man._channel_status["notify/fixture_healthy"]["status"] == "accepted_by_home_assistant"
     assert len(app._snapshot_executors["notification_state"].jobs) == 1
     clock.advance(121)
     app.service_dispatcher.tick()
     assert app.service_dispatcher.registry.quarantined_count >= 1
     assert app.notify_man._counters["deadline_misses"] >= 1
+    stalled_history = [
+        entry for entry in app.notify_man.notification_history
+        if entry["service"] == "notify/fixture_stalled" and entry["tag"] == tag
+    ]
+    assert stalled_history and stalled_history[-1]["deadline_missed"] is True
+    assert app.faults["RiskyTemperature"].evaluation.active
     completions[0]({"success": True})
     app.service_dispatcher.tick()
     assert not any(entry["service"] == "notify/fixture_stalled" and entry["tag"] == tag
