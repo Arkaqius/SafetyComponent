@@ -183,8 +183,9 @@ the first identifier. The global references identify the governing
 ### Interpretation for review
 
 - FR-001 measures the entire response. The default allocation is
-  5 + max(75, 60) + 9 + 1 + 30 = 120 seconds. An explicit failure is an
-  observable deadline outcome. It never counts as a delivered warning.
+  5 + max(75, 60) + 9 + 1 + 30 = 120 seconds. Success requires confirmed Home
+  Assistant acceptance by the deadline. Device receipt is outside this timing
+  measurement. A late acceptance retains the recorded deadline failure.
 - FR-012 separates durable alarm recovery from release of gas inhibition.
   A dry leak observation cannot release a gas restriction. Missing history
   cannot prove recovery or identify a specific new alarm.
