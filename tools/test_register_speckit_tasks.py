@@ -1,5 +1,6 @@
 """Exercise registration and retries without touching a real Beads workspace."""
 
+import copy
 import io
 import json
 import subprocess
@@ -189,6 +190,79 @@ def test_direct_publication_and_check_bind_the_graph_to_feature_artifacts(
     requirements.write_text("Changed requirements", encoding="utf-8")
     assert register_speckit_tasks.main([str(path.parent), "--check"]) == 2
     assert "current feature artifact revisions" in capsys.readouterr().err
+
+
+def install_migrated_task(beads: FixtureBeads, key: str, blockers: tuple[str, ...] = ()) -> None:
+    """Represent a task already imported by the historical task migration."""
+    reference = f"spec/901/{key}"
+    task = register_speckit_tasks.Task("Preserve historical evidence", (), "setup")
+    issue_id = f"fixture-{key.lower()}"
+    beads.issues[reference] = [{
+        "id": issue_id,
+        "status": "closed",
+        "external_ref": reference,
+        "description": task.description,
+        "metadata": {
+            "legacy_revision": "a" * 40,
+            register_speckit_tasks.TASK_METADATA: task.metadata,
+            register_speckit_tasks.FINGERPRINT_KEY: task.fingerprint,
+        },
+    }]
+    beads.edges[issue_id] = dict.fromkeys(blockers, "blocks")
+
+
+def test_publication_preserves_closed_migrated_tasks(
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path, beads = tasks_and_beads
+    install_migrated_task(beads, "T001")
+    install_migrated_task(beads, "T002", (beads.issue("T001")["id"],))
+    historical = copy.deepcopy((beads.issue("T001"), beads.issue("T002"), beads.edges.copy()))
+    proposed = [structured_task("T003", []), structured_task("T004", ["T003"])]
+
+    assert publish(path.parent, monkeypatch, proposed) == 0
+    assert beads.writes == ["spec/901/T003", "spec/901/T004", "spec/901/graph"]
+    assert (beads.issue("T001"), beads.issue("T002")) == historical[:2]
+    assert {key: beads.edges[key] for key in historical[2]} == historical[2]
+    capsys.readouterr()
+
+    assert register_speckit_tasks.main([str(path.parent), "--check"]) == 0
+    assert [row["id"] for row in json.loads(capsys.readouterr().out)["tasks"]] == [
+        "T001", "T002", "T003", "T004",
+    ]
+    beads.writes.clear()
+    assert publish(path.parent, monkeypatch, proposed) == 0
+    assert not beads.writes
+
+
+@pytest.mark.parametrize("invalid", ["open", "missing_revision", "changed_description", "replace"])
+def test_migrated_task_exception_rejects_unverified_or_replaced_bindings(
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch, invalid: str,
+) -> None:
+    path, beads = tasks_and_beads
+    install_migrated_task(beads, "T001")
+    issue = beads.issue("T001")
+    proposed = [structured_task("T002", [])]
+    if invalid == "open":
+        issue["status"] = "open"
+    elif invalid == "missing_revision":
+        issue["metadata"].pop("legacy_revision")
+    elif invalid == "changed_description":
+        issue["description"] = "Changed historical evidence"
+    else:
+        proposed.append(structured_task("T001", []))
+    assert publish(path.parent, monkeypatch, proposed) == 2
+    assert not beads.writes
+
+
+def test_new_tasks_still_require_file_paths(
+    tasks_and_beads: tuple[Path, FixtureBeads], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, beads = tasks_and_beads
+    proposal = {**structured_task("T001", []), "files": [], "legacy_revision": "a" * 40}
+    assert publish(path.parent, monkeypatch, [proposal]) == 2
+    assert not beads.writes
 
 
 def test_interrupted_publication_and_convergence_retry_keep_gate_closed_until_complete(

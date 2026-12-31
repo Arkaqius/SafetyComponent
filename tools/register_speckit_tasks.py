@@ -196,14 +196,20 @@ def create_issue(
     return issue_id, True
 
 
-def register(executable: str, directory: Path, feature: str, tasks: dict[str, Task]) -> tuple[int, int]:
+def register(
+    executable: str, directory: Path, feature: str, tasks: dict[str, Task], *,
+    preserved: dict[str, str] | None = None,
+) -> tuple[int, int]:
     """Reuse existing issues and fill missing issues and blocking edges."""
+    preserved = preserved or {}
     issue_ids = {
-        task_id: find_issue(executable, directory, f"spec/{feature}/{task_id}", task)
+        task_id: preserved.get(task_id) or find_issue(executable, directory, f"spec/{feature}/{task_id}", task)
         for task_id, task in tasks.items()
     }
     existing_edges: dict[str, dict[str, str]] = {}
     for task_id, task in tasks.items():
+        if task_id in preserved:
+            continue
         issue_id = issue_ids[task_id]
         if issue_id and task.dependencies:
             edges = read_dependencies(executable, directory, issue_id)
@@ -219,6 +225,9 @@ def register(executable: str, directory: Path, feature: str, tasks: dict[str, Ta
     added_edges = 0
     resolved: dict[str, str] = {}
     for task_id, task in tasks.items():
+        if task_id in preserved:
+            resolved[task_id] = preserved[task_id]
+            continue
         dependencies = [resolved[dependency] for dependency in task.dependencies]
         issue_id = issue_ids[task_id]
         if issue_id is None:
@@ -252,7 +261,7 @@ def strings(value: object, field: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def graph_task(task_id: str, fields: dict[str, object]) -> Task:
+def graph_task(task_id: str, fields: dict[str, object], *, allow_empty_files: bool = False) -> Task:
     """Build one structured task from a proposed or stored Beads payload."""
     description = fields.get("description")
     phase = fields.get("phase")
@@ -267,7 +276,7 @@ def graph_task(task_id: str, fields: dict[str, object]) -> Task:
     elif story is not None:
         raise ProjectionError(f"{task_id}: use a null story outside the story phase")
     files = strings(fields.get("files"), f"{task_id} files")
-    if not files or any(
+    if (not files and not allow_empty_files) or any(
         "\\" in filename or ":" in filename or filename.startswith("/") or
         any(part in {"", ".", ".."} for part in filename.split("/"))
         for filename in files
@@ -346,9 +355,15 @@ def stored_graph(
         blockers = [key for key, kind in read_dependencies(executable, directory, issue_id).items()
                     if kind == "blocks"]
         dependencies = sorted(by_id[key] for key in blockers if key in by_id)
+        legacy_revision = metadata.get("legacy_revision")
+        allow_empty_files = (
+            issue.get("status") == "closed"
+            and isinstance(legacy_revision, str)
+            and re.fullmatch(r"[a-f0-9]{40}", legacy_revision) is not None
+        )
         task = graph_task(task_id, {
             **fields, "description": issue.get("description"), "dependencies": dependencies,
-        })
+        }, allow_empty_files=allow_empty_files)
         fingerprint = metadata.get(FINGERPRINT_KEY) if isinstance(metadata, dict) else None
         if fingerprint != task.fingerprint:
             raise ProjectionError(f"{issue_id} changed its planned description or task metadata")
@@ -401,6 +416,10 @@ def publish_graph(
     """Register the graph and seal it only after verifying the Beads copy."""
     issues = feature_issues(executable, directory, feature)
     original, rows = stored_graph(executable, directory, issues)
+    preserved = {task_id: str(issues[task_id]["id"])
+                 for task_id, task in original.items() if not task.files}
+    if preserved.keys() & proposal.keys():
+        raise ProjectionError("A proposal cannot replace a closed migrated task")
     record = graph_record(issues)
     if append:
         if any(task.phase != "convergence" for task in proposal.values()):
@@ -413,9 +432,9 @@ def publish_graph(
             raise ProjectionError("Convergence requires a complete Beads graph for the current artifact revisions")
         tasks = ordered_graph({**original, **proposal})
     else:
-        if original.keys() - proposal.keys():
+        if original.keys() - proposal.keys() - preserved.keys():
             raise ProjectionError("The proposal omits existing Beads tasks; reconcile the plan before replacing it")
-        tasks = ordered_graph(proposal)
+        tasks = ordered_graph({**{task_id: original[task_id] for task_id in preserved}, **proposal})
     expected = graph_digest([
         {"id": key, "fingerprint": task.fingerprint, "dependencies": sorted(task.dependencies)}
         for key, task in tasks.items()
@@ -423,7 +442,7 @@ def publish_graph(
     for task_id, existing in original.items():
         if set(existing.dependencies) - set(tasks[task_id].dependencies):
             raise ProjectionError(f"{task_id} has additional Beads blockers; reconcile the plan and graph")
-    register(executable, directory, feature, tasks)
+    register(executable, directory, feature, tasks, preserved=preserved)
     issues = feature_issues(executable, directory, feature)
     _, rows = stored_graph(executable, directory, issues)
     if expected != graph_digest(rows) or artifact_revisions(directory) != revisions:
