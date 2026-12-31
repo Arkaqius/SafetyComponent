@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,8 @@ class SqliteStateError(OSError):
     """Expose a SQLite result family while retaining the storage error contract."""
 
     def __init__(self, operation: str, error: sqlite3.Error) -> None:
+        self.operation = operation
+        self.blocking_store: str | None = None
         code = getattr(error, "sqlite_errorcode", None)
         if code is not None:
             self.sqlite_errorname: str = _SQLITE_STORAGE_CODES.get(
@@ -106,37 +109,63 @@ def storage_write_budget(
         state.budget = previous
 
 
+@dataclass(frozen=True, eq=False)
+class _WriterTurn:
+    namespace: str
+
+
 class _WriteCoordinator:
-    """Serialize mutations with foreground priority and finite admission waits."""
+    """Give callbacks the first handoff and bound how often they overtake workers."""
 
     def __init__(self) -> None:
         self.condition = Condition(RLock())
         self.owner: int | None = None
+        self._owner_store: str | None = None
         self.depth = 0
-        self.foreground_waiters = 0
+        self._foreground: deque[_WriterTurn] = deque()
+        self._background: deque[_WriterTurn] = deque()
+        self._background_turn = False
+
+    @property
+    def foreground_waiters(self) -> int:
+        """Report pending foreground admissions while the condition lock is held."""
+        return len(self._foreground)
+
+    def _next_turn(self) -> _WriterTurn:
+        if self._background_turn and self._background:
+            return self._background[0]
+        return (self._foreground or self._background)[0]
 
     @contextmanager
-    def mutation(self, budget: _WriteBudget) -> Iterator[None]:
+    def mutation(self, budget: _WriteBudget, namespace: str) -> Iterator[None]:
         identity = get_ident()
         with self.condition:
-            foreground = not budget.background
-            if foreground:
-                self.foreground_waiters += 1
-                self.condition.notify_all()
-            try:
-                while self.owner not in (None, identity) or (
-                    self.owner is None and budget.background and self.foreground_waiters
-                ):
-                    started = monotonic()
-                    self.condition.wait(timeout=min(0.01, budget.remaining()))
-                    budget.consume(monotonic() - started)
+            if self.owner == identity:
                 budget.remaining()
-                self.owner = identity
-                self.depth += 1
-            finally:
-                if foreground:
-                    self.foreground_waiters -= 1
+            else:
+                waiting = self._background if budget.background else self._foreground
+                turn = _WriterTurn(namespace)
+                waiting.append(turn)
                 self.condition.notify_all()
+                blocker = None
+                try:
+                    while self.owner is not None or self._next_turn() is not turn:
+                        if self._owner_store is not None:
+                            blocker = self._owner_store
+                        started = monotonic()
+                        self.condition.wait(timeout=min(0.01, budget.remaining()))
+                        budget.consume(monotonic() - started)
+                    budget.remaining()
+                    self.owner = identity
+                    self._owner_store = namespace
+                    self._background_turn = not budget.background and bool(self._background)
+                except SqliteStateError as exc:
+                    exc.blocking_store = blocker
+                    raise
+                finally:
+                    waiting.remove(turn)
+                    self.condition.notify_all()
+            self.depth += 1
         try:
             yield
         finally:
@@ -144,6 +173,7 @@ class _WriteCoordinator:
                 self.depth -= 1
                 if not self.depth:
                     self.owner = None
+                    self._owner_store = None
                 self.condition.notify_all()
 
 
@@ -181,22 +211,25 @@ class SqliteStateDatabase:
         self._coordinator = _database_coordinator(self.path)
 
     @contextmanager
-    def _mutation_access(self, connection: sqlite3.Connection) -> Iterator[None]:
+    def _mutation_access(self, connection: sqlite3.Connection, namespace: str) -> Iterator[None]:
         """Coordinate both ordinary transactions and initial WAL conversion."""
-        with storage_write_budget() as budget, self._coordinator.mutation(budget):
+        with storage_write_budget() as budget, self._coordinator.mutation(budget, namespace):
             timeout_ms = max(0, int(min(_BUSY_TIMEOUT_SECONDS, budget.remaining()) * 1000))
             connection.execute(f"PRAGMA busy_timeout = {timeout_ms}")
             yield
 
     @contextmanager
-    def write_transaction(self, connection: sqlite3.Connection) -> Iterator[None]:
+    def write_transaction(self, connection: sqlite3.Connection, *, namespace: str = "database_setup") -> Iterator[None]:
         """Keep all namespace mutations in one bounded process admission policy.
 
         @relation(SWR-NOT-017, scope=function, role=Implementation)
         """
-        with self._mutation_access(connection):
-            with connection:
+        with self._mutation_access(connection, namespace):
+            try:
                 connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.Error as exc:
+                raise SqliteStateError("begin", exc) from exc
+            with connection:
                 yield
 
     @contextmanager
@@ -228,7 +261,7 @@ class SqliteStateDatabase:
                 raise ValueError("Missing SafetyComponent database identity")
             mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode != "wal":
-                with self._mutation_access(connection):
+                with self._mutation_access(connection, "wal_setup"):
                     mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if mode != "wal":
                 raise ValueError("SafetyComponent state requires WAL journaling")
@@ -335,11 +368,83 @@ class SqliteStateStore:
         sections = self._encode_sections(payload)
         with self.database.connect() as connection:
             self._ensure_imported(connection)
-            with self.database.write_transaction(connection):
-                # Compare only at the serialized SQLite write turn: another
-                # instance or an in-flight B may have replaced previously saved A.
-                if self._stored_sections(connection) != sections:
-                    self._write(connection, sections)
+            with self.database.write_transaction(connection, namespace=self.name):
+                self._write(connection, sections)
+
+    def load_linked(
+        self, companion: SqliteStateStore
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Read both namespaces in one transaction without importing either one."""
+        self._validate_companion(companion)
+        with self.database.connect() as connection, connection:
+            connection.execute("BEGIN")
+            present = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM stores WHERE name IN (?, ?)",
+                    (self.name, companion.name),
+                )
+            }
+            return (
+                self._read(connection) if self.name in present else None,
+                companion._read(connection) if companion.name in present else None,
+            )
+
+    def load_committed(self) -> dict[str, Any] | None:
+        """Read an existing namespace without importing legacy state."""
+        with self.database.connect() as connection, connection:
+            connection.execute("BEGIN")
+            exists = connection.execute(
+                "SELECT 1 FROM stores WHERE name=?", (self.name,)
+            ).fetchone()
+            return self._read(connection) if exists is not None else None
+
+    def save_linked(
+        self,
+        snapshot: Mapping[str, Any],
+        companion: SqliteStateStore,
+        companion_snapshot: Mapping[str, Any],
+        *,
+        expected_generation: int | None,
+    ) -> None:
+        """Commit a checkpoint and a new record namespace as one generation."""
+        self._validate_companion(companion)
+        next_generation = companion_snapshot.get("generation")
+        if type(next_generation) is not int or next_generation != (expected_generation or 0) + 1:
+            raise ValueError("Linked state generation must advance by one")
+        self._check_size(snapshot)
+        companion._check_size(companion_snapshot)
+        sections = self._encode_sections(snapshot)
+        companion_sections = companion._encode_sections(companion_snapshot)
+        with self.database.connect() as connection:
+            self._ensure_imported(connection)
+            with self.database.write_transaction(connection, namespace=self.name):
+                previous = connection.execute(
+                    "SELECT sections.kind, sections.value FROM stores LEFT JOIN sections "
+                    "ON sections.store=stores.name AND sections.name='generation' WHERE stores.name=?",
+                    (companion.name,),
+                ).fetchone()
+                if previous is None:
+                    if expected_generation is not None:
+                        raise ValueError("Linked state generation is missing")
+                else:
+                    kind, raw_generation = previous
+                    generation = json.loads(raw_generation) if kind == "scalar" else None
+                    if type(generation) is not int or generation != expected_generation:
+                        raise ValueError("Linked state generation changed before commit")
+                connection.execute(
+                    "INSERT OR IGNORE INTO stores VALUES (?, NULL, NULL)",
+                    (companion.name,),
+                )
+                self._write(connection, sections)
+                companion._write(connection, companion_sections)
+
+    def _validate_companion(self, companion: SqliteStateStore) -> None:
+        if (
+            self.database is not companion.database
+            or self.name == companion.name
+            or companion.legacy_path is not None
+        ):
+            raise ValueError("Linked state requires a distinct record namespace in the same database")
 
     def _check_size(self, payload: Mapping[str, Any]) -> None:
         if (
@@ -375,7 +480,7 @@ class SqliteStateStore:
                 self.legacy_validator(payload)
             digest = hashlib.sha256(raw).hexdigest()
         sections = self._encode_sections(payload)
-        with self.database.write_transaction(connection):
+        with self.database.write_transaction(connection, namespace=self.name):
             if connection.execute(
                 "SELECT 1 FROM stores WHERE name=?", (self.name,)
             ).fetchone():
@@ -466,19 +571,26 @@ class SqliteStateStore:
     def _write(
         self, connection: sqlite3.Connection, sections: dict[str, _EncodedSection]
     ) -> None:
-        existing = {
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sections WHERE store=?", (self.name,)
-            )
-        }
+        # Compare against the committed rows inside the same write transaction.
+        # Large histories must not submit an UPSERT for every unchanged record
+        # while other namespaces wait for the shared writer.
+        existing = self._stored_sections(connection)
+        if existing == sections:
+            return
         for section, encoded in sections.items():
-            connection.execute(
-                "INSERT INTO sections VALUES (?,?,?,?) ON CONFLICT(store,name) DO UPDATE "
-                "SET kind=excluded.kind,value=excluded.value "
-                "WHERE kind!=excluded.kind OR value IS NOT excluded.value",
-                (self.name, section, encoded.kind, encoded.scalar),
-            )
+            previous = existing.get(section)
+            if previous == encoded:
+                continue
+            if previous is None or (
+                previous.kind != encoded.kind or previous.scalar != encoded.scalar
+            ):
+                connection.execute(
+                    "INSERT INTO sections VALUES (?,?,?,?) ON CONFLICT(store,name) DO UPDATE "
+                    "SET kind=excluded.kind,value=excluded.value "
+                    "WHERE kind!=excluded.kind OR value IS NOT excluded.value",
+                    (self.name, section, encoded.kind, encoded.scalar),
+                )
+            old_records = previous.records if previous is not None else {}
             connection.executemany(
                 "INSERT INTO records VALUES (?,?,?,?,?) "
                 "ON CONFLICT(store,section,record_key) DO UPDATE "
@@ -487,20 +599,14 @@ class SqliteStateStore:
                 (
                     (self.name, section, key, position, value)
                     for key, (position, value) in encoded.records.items()
+                    if old_records.get(key) != (position, value)
                 ),
             )
-            old_keys = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT record_key FROM records WHERE store=? AND section=?",
-                    (self.name, section),
-                )
-            }
             connection.executemany(
                 "DELETE FROM records WHERE store=? AND section=? AND record_key=?",
-                [(self.name, section, key) for key in old_keys - encoded.records.keys()],
+                [(self.name, section, key) for key in old_records.keys() - encoded.records.keys()],
             )
         connection.executemany(
             "DELETE FROM sections WHERE store=? AND name=?",
-            [(self.name, section) for section in existing - sections.keys()],
+            [(self.name, section) for section in existing.keys() - sections.keys()],
         )

@@ -15,6 +15,7 @@ from components.core.degradation import RestrictionEffect
 
 from .fixtures.hass_fixture import (
     drain_responses,
+    finish_startup_release,
     mqtt_json_payloads,
     mqtt_payloads,
     mqtt_topic_for,
@@ -245,7 +246,7 @@ def test_shared_startup_grace_keeps_h_live_and_internal_restrictions_while_d_rep
         "explicit_entities": {"StartupExtra": {"entity_id": "sensor.startup_extra", "description": "Startup diagnostic"}}
     }
     now = [0.0]
-    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds: StartupGrace(bus, ids, seconds, clock=lambda: now[0]))
+    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds, **kw: StartupGrace(bus, ids, seconds, clock=lambda: now[0], **kw))
     app.initialize()
     diagnostic = "EntityHealthFailureStartupExtraAvailability"
     app.event_bus.publish("symptom", symptom_id=diagnostic, state=FaultState.SET)
@@ -262,7 +263,7 @@ def test_shared_startup_grace_keeps_h_live_and_internal_restrictions_while_d_rep
     assert app.fm.check_fault("SafetyAppHealth") is not FaultEvaluationStatus.FAIL
     app.event_bus.publish("symptom", symptom_id=diagnostic, state=FaultState.CLEARED)
     now[0] = 600
-    app._finish_startup_grace()
+    finish_startup_release(app, monkeypatch)
     assert app.fm.check_fault("SafetyAppHealth") is FaultEvaluationStatus.FAIL
     assert app.fm.check_symptom(diagnostic) is FaultState.CLEARED
     assert app.fm.check_fault("EntityHealthStartupExtra") is not FaultEvaluationStatus.FAIL
@@ -281,15 +282,90 @@ def test_disabling_during_startup_discards_pending_diagnostic_activation(
         "explicit_entities": {"StartupExtra": {"entity_id": "sensor.startup_extra", "description": "Startup diagnostic"}}
     }
     now = [0.0]
-    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds: StartupGrace(bus, ids, seconds, clock=lambda: now[0]))
+    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds, **kw: StartupGrace(bus, ids, seconds, clock=lambda: now[0], **kw))
     app.initialize()
     diagnostic = "EntityHealthFailureStartupExtraAvailability"
     app.event_bus.publish("symptom", symptom_id=diagnostic, state=FaultState.SET)
     app.fm.enable_sm(diagnostic, SMState.DISABLED)
     now[0] = 600
-    app._finish_startup_grace()
+    finish_startup_release(app, monkeypatch)
     assert app.fm.check_symptom(diagnostic) is FaultState.NOT_TESTED
     assert app.fm.check_fault("EntityHealthStartupExtra") is not FaultEvaluationStatus.FAIL
+
+
+def test_startup_release_yields_and_coalesces_notification_snapshots(
+    mocked_hass_app_with_temp_component, monkeypatch, tmp_path,
+) -> None:
+    """Start at expiry, yield between bounded turns and publish the latest evidence.
+
+    @relation(SWR-FLT-009, scope=function, role=Test)
+    @relation(SWR-NOT-017, scope=function, role=Test)
+    """
+    from components.core.functional_safety_diagnostics import JsonFunctionalSafetyDiagnosticsStore
+
+    app, _, *_ = mocked_hass_app_with_temp_component
+    app.args = deepcopy(app.args)
+    app.args["app_config"]["calibration"] = {"entity_monitor": {"startup_grace_seconds": 600}}
+    app.args["user_config"]["components_enabled"]["EntityMonitorComponent"] = True
+    app.args["user_config"]["safety_components"]["EntityMonitorComponent"] = {
+        "explicit_entities": {
+            f"Probe{index}": {"entity_id": f"sensor.fictional_probe_{index}", "description": f"Probe {index}"}
+            for index in range(96)
+        }
+    }
+    now = [0.0]
+    monkeypatch.setattr("SafetyFunctions.StartupGrace", lambda bus, ids, seconds, **kw: StartupGrace(bus, ids, seconds, clock=lambda: now[0], **kw))
+    monkeypatch.setattr("SafetyFunctions.JsonFunctionalSafetyDiagnosticsStore", lambda: JsonFunctionalSafetyDiagnosticsStore(tmp_path / "diagnostics.json"))
+    app.initialize()
+    pending = []
+    run_in = app.run_in
+
+    def capture_release_timer(callback, delay, **kwargs):
+        if callback.__name__ == "continue_release":
+            pending.append(callback)
+            return object()
+        return run_in(callback, delay, **kwargs)
+
+    monkeypatch.setattr(app, "run_in", capture_release_timer)
+    admissions = 0
+    enqueue = app.notify_man._writer.enqueue
+
+    def count_enqueue(*args, **kwargs):
+        nonlocal admissions
+        admissions += 1
+        return enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(app.notify_man._writer, "enqueue", count_enqueue)
+    for index in range(96):
+        app.event_bus.publish("symptom", symptom_id=f"EntityHealthFailureProbe{index}Availability", state=FaultState.SET)
+
+    delivered, unavailable = [], []
+    app.event_bus.subscribe("qualified_symptom", lambda **observation: delivered.append(observation))
+    app.event_bus.subscribe("qualified_evaluation_unavailable", lambda **observation: unavailable.append(observation["symptom_id"]))
+    now[0] = 600
+    app._finish_startup_grace()
+    assert 0 < len(delivered) < 96
+    assert len(pending) == 1 and admissions <= 1
+    assert app.startup_grace.snapshot()["phase"] == "settling"
+    # A new result supersedes an older diagnostic before its turn, while H stays live.
+    late = "EntityHealthFailureProbe95Availability"
+    failed = "EntityHealthFailureProbe93Availability"
+    app.event_bus.publish("symptom", symptom_id=late, state=FaultState.CLEARED)
+    app.fm.mark_evaluation_unavailable(failed)
+    app.event_bus.publish("symptom", symptom_id="RiskyTemperatureOffice", state=FaultState.SET)
+    assert app.fm.check_fault("RiskyTemperature") is FaultEvaluationStatus.FAIL
+    turns = 1
+    while pending:
+        assert len(pending) == 1 and turns < 150
+        before = admissions
+        pending.pop(0)()
+        assert admissions - before <= 1
+        turns += 1
+    assert admissions > 0 and app.startup_grace.snapshot()["phase"] == "complete"
+    assert [observation["state"] for observation in delivered if observation["symptom_id"] == late] == [FaultState.CLEARED]
+    assert failed in unavailable
+    assert not any(observation["symptom_id"] == failed for observation in delivered)
+    assert app.fm.check_symptom("EntityHealthFailureProbe94Availability") is FaultState.SET
 
 
 def test_entity_monitor_rejects_component_timing_outside_detection_budget(

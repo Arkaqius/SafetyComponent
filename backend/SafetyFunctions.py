@@ -36,7 +36,7 @@ Note:
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping
+from typing import Any, Callable, Dict, Mapping
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -73,6 +73,7 @@ from components.core.localization import LocalizationSettings
 from components.core.lifecycle import CancellationKind, LifecycleScope
 from components.core.mqtt_entity_manager import MqttEntityManager
 from components.core.service_dispatcher import Lane, ResourceSpec, ServiceDispatcher
+from components.core.snapshot_writer import process_snapshot_writer
 from components.core.self_diagnostics import SelfDiagnosticsComponent
 from components.core.sqlite_state_store import SqliteStateDatabase, state_database_path
 from components.core.startup_grace import StartupGrace
@@ -86,6 +87,15 @@ from components.safetycomponents.external_hazard.assertion_store import (
     AssertionRecord,
     RealAssertionStore,
 )
+from components.safetycomponents.heating.assertion_store import (
+    HeatingAssertion,
+    load_heating_assertions,
+)
+from components.safetycomponents.heating.engine import RULES as HEATING_RULES
+from components.safetycomponents.heating.heating_system_monitor_component import (
+    HeatingSystemMonitorComponent,
+)
+from components.safetycomponents.heating.schema import HeatingCalibration
 from components.safetycomponents.internal_environmental_hazard.state_store import (
     INDOOR_FAULTS, MAX_BYTES as INDOOR_MAX_BYTES, IndoorStateOwner, InMemoryInternalEnvironmentStateStore, decode_checkpoint, current_launch_id,
 )
@@ -298,6 +308,12 @@ class SafetyFunctions(hass.Hass):
                 self.sm_modules[component_name] = component_instance
                 if component_name == "EntityMonitorComponent":
                     component_instance.state_reader = self.ha_state_reader
+                if isinstance(component_instance, HeatingSystemMonitorComponent):
+                    component_instance.configure_state_writer(
+                        self.__dict__.get("_snapshot_writers", {}).get("heating_monitor_state")
+                        or process_snapshot_writer("heating_monitor_state"),
+                        assertion_ledger=True,
+                    )
 
                 component_cfg = self.safety_components_cfg[component_name]
                 if component_name == "ExternalHazardComponent":
@@ -324,6 +340,7 @@ class SafetyFunctions(hass.Hass):
                             )
                         self.fault_dict[fault_name] = fault_config
 
+        self._heating_assertions, heating_uncertain, heating_restore_failed = self._load_heating_assertions(prior_records)
         persistence_stores = {
             "notification_state",
             "recovery_state",
@@ -339,7 +356,7 @@ class SafetyFunctions(hass.Hass):
             self.mqtt_entities.register_sensor("sensor.internal_environment_summary", "Internal environment monitoring",
                 state="active_hazard" if any(item.alarm_active for item in self.indoor_state_owner.records.values()) else "degraded",
                 attributes=self.indoor_state_owner.projection({}, monitoring_enabled=False, localize=self.localizer.text), icon="mdi:home-alert", entity_category="diagnostic")
-        if "HeatingSystemMonitorComponent" in self.sm_modules:
+        if "HeatingSystemMonitorComponent" in self.sm_modules or self._heating_assertions or heating_uncertain or heating_restore_failed:
             persistence_stores.add("heating_monitor_state")
         functional_policy = self.runtime_config["app_config"]["calibration"].get(
             "functional_safety"
@@ -366,6 +383,10 @@ class SafetyFunctions(hass.Hass):
             provider_definitions=self.provider_definitions,
         )
         self.sm_modules[self.self_diagnostics.component_name] = self.self_diagnostics
+        if "heating_monitor_state" in persistence_stores:
+            self.self_diagnostics.record_app_cause(
+                "persistence", heating_restore_failed, detail="heating_monitor_state", operation="assertion_restore"
+            )
         diagnostic_symptoms, _ = self.self_diagnostics.get_symptoms_data(
             self.sm_modules, {}
         )
@@ -560,6 +581,17 @@ class SafetyFunctions(hass.Hass):
         )
         self._restore_external_assertions()
         self._restore_indoor_assertions()
+        heating = self.sm_modules.get("HeatingSystemMonitorComponent")
+        current_heating = {
+            key for key, record in self._heating_assertions.items()
+            if isinstance(heating, HeatingSystemMonitorComponent)
+            and heating.accepts_restored_assertion(key, record.symptom_id, record.fault_id, record.incident_id)
+        }
+        self.fm.restore_heating_assertions(
+            self._heating_assertions, current_keys=current_heating, uncertain_faults=heating_uncertain
+        )
+        if isinstance(heating, HeatingSystemMonitorComponent):
+            heating.finish_startup_assertion_restore(current_heating)
         entity_monitor = self.sm_modules.get("EntityMonitorComponent")
         monitor_bindings = (
             entity_monitor.get_degradation_bindings()
@@ -647,6 +679,12 @@ class SafetyFunctions(hass.Hass):
             if recovery_persistence_cfg.get("enabled", False)
             else InMemoryRecoveryStateStore()
         )
+        heating_recovery = frozenset(
+            key for key, symptom in self.symptoms.items()
+            if isinstance(symptom.module, HeatingSystemMonitorComponent)
+        ) | frozenset(
+            record.symptom_id for record in self._heating_assertions.values()
+        )
         self.reco_man: RecoveryManager = RecoveryManager(
             self,
             self.fm,
@@ -658,6 +696,7 @@ class SafetyFunctions(hass.Hass):
                 key for key, symptom in self.symptoms.items()
                 if symptom.sm_name in {"sm_ext_weather_exposure", "sm_ext_outdoor_air_quality_exposure"}
             ),
+            fresh_evidence_symptoms=heating_recovery,
             state_store=recovery_state_store,
             degradation=self.degradation,
             diagnostics_observer=self.self_diagnostics.record_app_cause,
@@ -684,8 +723,12 @@ class SafetyFunctions(hass.Hass):
         grace_seconds = int(
             self.runtime_config["app_config"]["calibration"]["entity_monitor"]["startup_grace_seconds"]
         )
-        self.startup_grace = StartupGrace(self.event_bus, diagnostic_symptoms, grace_seconds)
-        self.fm.evaluation_reporting_deferred = self.startup_grace.defers
+        self.startup_grace = StartupGrace(
+            self.event_bus, diagnostic_symptoms, grace_seconds,
+            schedule_release=self._schedule_startup_grace_release,
+            batch_notifications=self.notify_man.batch_persistence,
+        )
+        self.fm.defer_evaluation_unavailable = self.startup_grace.defer_unavailable
         # Internal restrictions use current component-qualified evidence even
         # while operator diagnostic activation waits for startup to settle.
         self.event_bus.subscribe("symptom", self.degradation.observe, priority=-1)
@@ -697,6 +740,10 @@ class SafetyFunctions(hass.Hass):
         self.event_bus.subscribe("qualified_evaluation_pending", self.fm.mark_evaluation_pending, priority=0)
         self.event_bus.subscribe(
             "qualified_evaluation_unavailable", self.fm.mark_evaluation_unavailable, priority=0
+        )
+        self.event_bus.subscribe(
+            "heating_retention_changed", self._publish_safety_coverage,
+            priority=0, isolated=True, scope=self._root_scope,
         )
         self.event_bus.subscribe(
             "fault", self.notify_man.handle_fault_event, priority=0, isolated=True, scope=self._root_scope
@@ -1149,8 +1196,15 @@ class SafetyFunctions(hass.Hass):
         )
 
     def _finish_startup_grace(self, **_: Any) -> None:
-        """End startup qualification and refresh the frontend phase immediately."""
+        """Begin releasing qualified diagnostic observations at the deadline."""
         self._publish_evaluation_progress()
+
+    def _schedule_startup_grace_release(self, release: Callable[[], bool]) -> None:
+        def continue_release(**_: Any) -> None:
+            if release():
+                self._publish_evaluation_progress()
+
+        self._owned_root_timeout("startup_grace_release", continue_release, 0.05)
 
     def terminate(self) -> None:
         """Publish offline availability during a clean AppDaemon shutdown."""
@@ -1279,16 +1333,7 @@ class SafetyFunctions(hass.Hass):
                 recovery_manager.invalidate_restricted_proposals()
             except Exception as exc:
                 self.log(f"Unable to withdraw restricted recovery: {exc}", level="ERROR")
-        coverage = self._external_coverage_snapshot()
-        try:
-            self._set_internal_entity(
-                "sensor.safety_coverage_state",
-                coverage["state"],
-                attributes={key: value for key, value in coverage.items() if key != "state"},
-            )
-        except Exception as exc:
-            self.log(f"Unable to publish safety coverage: {exc}", level="ERROR")
-
+        self._publish_safety_coverage()
         if (
             getattr(self, "_coverage_reevaluation_enabled", False)
             and not getattr(self, "_coverage_reevaluating", False)
@@ -1298,6 +1343,17 @@ class SafetyFunctions(hass.Hass):
             self._coverage_reevaluation_handle = self._owned_root_timeout(
                 "coverage_reevaluation", self._reevaluate_coverage, 0
             )
+
+    def _publish_safety_coverage(self) -> None:
+        coverage = self._external_coverage_snapshot()
+        try:
+            self._set_internal_entity(
+                "sensor.safety_coverage_state",
+                coverage["state"],
+                attributes={key: value for key, value in coverage.items() if key != "state"},
+            )
+        except Exception as exc:
+            self.log(f"Unable to publish safety coverage: {exc}", level="ERROR")
 
     def _reevaluate_coverage(self, **_: Any) -> None:
         """Recheck restored H inputs once, using the normal qualified evaluator."""
@@ -1388,6 +1444,50 @@ class SafetyFunctions(hass.Hass):
         self.self_diagnostics.record_app_cause("persistence", owner.persistence_error is not None,
             detail="internal_environment_state", operation="load")
 
+    def _load_heating_assertions(
+        self, prior_records: Mapping[str, Any]
+    ) -> tuple[dict[str, HeatingAssertion], set[str], bool]:
+        """Register trusted fault identities before the first fault publication."""
+        heating = self.safety_components_cfg.get("HeatingSystemMonitorComponent", {})
+        calibration = self.runtime_config["app_config"]["calibration"]
+        state_file = heating.get("state_file") or calibration.get("heating_system_monitor", {}).get("state_file")
+        records: dict[str, HeatingAssertion] = {}
+        uncertain: set[str] = set()
+        failed = False
+        checkpoint = None
+        try:
+            monitor = self.sm_modules.get("HeatingSystemMonitorComponent")
+            if isinstance(monitor, HeatingSystemMonitorComponent):
+                checkpoint, failed = monitor.startup_assertions()
+            else:
+                checkpoint = load_heating_assertions(self.state_database, state_file or HeatingCalibration().state_file)
+            if checkpoint is not None:
+                records = checkpoint.records
+        except (OSError, ValueError, TypeError) as exc:
+            failed = True
+            self.log(f"Unable to load heating assertions: {type(exc).__name__}", level="ERROR")
+        faults_with_records = {record.fault_id for record in records.values()}
+        incomplete = checkpoint is None or (failed and checkpoint.generation == 0)
+        for rule, (_, fault_id, level) in HEATING_RULES.items():
+            diagnostic = rule in {"R01", "R12", "R13"}
+            prior = prior_records.get(fault_id)
+            if (
+                incomplete
+                and not diagnostic
+                and fault_id not in faults_with_records
+                and isinstance(prior, dict)
+                and prior.get("active") is True
+            ):
+                uncertain.add(fault_id)
+            if fault_id in faults_with_records or fault_id in uncertain:
+                self.fault_dict.setdefault(fault_id, {
+                    "name": self.localizer.text(f"heating.fault.{fault_id}"),
+                    "level": level,
+                    "category": "D" if diagnostic else "H",
+                    "related_sms": [],
+                })
+        return records, uncertain, failed or bool(uncertain)
+
     def _restore_external_assertions(self) -> None:
         """Restore retained real danger before any initial fault state publication."""
         self._external_assertions: dict[str, AssertionRecord] = {}
@@ -1414,22 +1514,42 @@ class SafetyFunctions(hass.Hass):
     def _external_coverage_snapshot(self) -> dict[str, Any]:
         """Retained unresolved real danger cannot disappear from global coverage."""
         snapshot = self.degradation.snapshot(limit=32)
+        snapshot["runtime_id"] = getattr(self, "runtime_id", None)
         fault_manager = getattr(self, "fm", None)
         if fault_manager is None:
             return snapshot
-        records = [record for fault_id in ("ExternalWeatherExposure", "OutdoorAirQualityExposure")
+        external_faults = ("ExternalWeatherExposure", "OutdoorAirQualityExposure")
+        records = [record for fault_id in external_faults
                    for record in fault_manager.retained_assertions(fault_id)]
-        unknown = any(
-            key.startswith("RetainedUnknown")
-            for fault in fault_manager.faults.values()
-            for key in fault.evaluation.active_contributors
-        )
-        if records or unknown:
+        unknown_faults = {
+            fault_id for fault_id, fault in fault_manager.faults.items()
+            if f"RetainedUnknown{fault_id}" in fault.evaluation.active_contributors
+        }
+        unknown = bool(unknown_faults.intersection(external_faults))
+        if records or unknown_faults:
             if snapshot["state"] in {"FULL", "PARTIAL"}:
                 snapshot["state"] = "UNKNOWN"
+            snapshot["retained_hazard_unknown"] = bool(unknown_faults)
+        if records or unknown:
             snapshot["retained_external_assertion_count"] = len(records)
             snapshot["retained_external_assertions"] = records[:32]
-            snapshot["retained_hazard_unknown"] = unknown
+        heating_faults = sorted({record.fault_id for record in self._heating_assertions.values()})
+        heating_count = sum(fault_manager.retained_assertion_counts(fault_id)["retained_assertions_total"]
+                            for fault_id in heating_faults)
+        heating_unknown = any(
+            fault_id in unknown_faults for _, fault_id, _ in HEATING_RULES.values()
+        )
+        if heating_count or heating_unknown:
+            if snapshot["state"] in {"FULL", "PARTIAL"}:
+                snapshot["state"] = "UNKNOWN"
+            snapshot["retained_heating_assertion_count"] = heating_count
+            snapshot["retained_heating_unknown"] = heating_unknown
+            heating_details = [
+                record for fault_id in heating_faults
+                for record in fault_manager.retained_assertions(fault_id)
+            ][:32]
+            snapshot["retained_heating_assertions"] = heating_details
+            snapshot["retained_heating_assertions_omitted"] = heating_count - len(heating_details)
         return snapshot
 
     def _checkpoint_external_assertion(
@@ -1506,6 +1626,7 @@ class SafetyFunctions(hass.Hass):
             attributes={
                 "attribution": "Managed by SafetyFunction",
                 "description": "Overall safety system state based on fault conditions.",
+                "runtime_id": self.fm.runtime_id,
             },
             icon="mdi:shield-check",
             entity_category="diagnostic",
@@ -1559,6 +1680,7 @@ class SafetyFunctions(hass.Hass):
                     "latched": fault.evaluation.latched,
                     "category": fault.category.value,
                     "fault_id": name,
+                    "runtime_id": self.fm.runtime_id,
                     "contributors": contributors[:64],
                     "contributors_total": len(contributors),
                     "active_contributors": sorted(fault.evaluation.active_contributors)[:64],

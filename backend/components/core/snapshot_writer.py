@@ -14,7 +14,7 @@ from typing import Any
 from . import sqlite_state_store
 
 MAX_SNAPSHOT_BYTES = 1024 * 1024
-_NAMESPACES = frozenset({"notification_state", "recovery_state", "internal_environment_state"})
+_NAMESPACES = frozenset({"notification_state", "recovery_state", "internal_environment_state", "heating_monitor_state"})
 _BUSY_RETRY_DELAYS = (0.01, 0.02, 0.04)
 
 
@@ -35,6 +35,10 @@ class WriteResult:
     revision: int
     error: str | None = None
     superseded_error: str | None = None
+    storage_operation: str | None = None
+    superseded_storage_operation: str | None = None
+    blocking_store: str | None = None
+    superseded_blocking_store: str | None = None
 
 
 class SnapshotWriter:
@@ -134,7 +138,14 @@ class SnapshotWriter:
         previous = self._result
         if previous is not None:
             result = replace(
-                result, superseded_error=previous.error or previous.superseded_error
+                result, superseded_error=previous.error or previous.superseded_error,
+                superseded_storage_operation=(
+                    previous.storage_operation if previous.error
+                    else previous.superseded_storage_operation
+                ),
+                superseded_blocking_store=(
+                    previous.blocking_store if previous.error else previous.superseded_blocking_store
+                ),
             )
         self._result = result
 
@@ -170,7 +181,10 @@ class SnapshotWriter:
                 except sqlite_state_store.SupersededStorageWrite:
                     return failure
                 except sqlite_state_store.SqliteStateError as exc:
-                    failure = WriteResult(request.owner, request.revision, exc.sqlite_errorname)
+                    failure = WriteResult(
+                        request.owner, request.revision, exc.sqlite_errorname,
+                        storage_operation=exc.operation, blocking_store=exc.blocking_store,
+                    )
                     if exc.sqlite_errorname != "SQLITE_BUSY" or attempt == len(_BUSY_RETRY_DELAYS):
                         return failure
                     # Charge the maximum native SQLite wait, not healthy
@@ -193,7 +207,7 @@ class SnapshotWriter:
 
 
 def process_snapshot_writer(namespace: str) -> SnapshotWriter:
-    """Reuse at most three independent workers across application/module reloads."""
+    """Reuse one independent worker per allowed namespace across app reloads."""
     if namespace not in _NAMESPACES:
         raise ValueError("Unknown snapshot namespace")
     lock = builtins.__dict__.setdefault("_safety_snapshot_lock_v1", RLock())

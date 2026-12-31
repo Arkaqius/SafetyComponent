@@ -138,6 +138,42 @@ def test_obsolete_source_save_import_preserve_bytes(tmp_path: Path) -> None:
     assert store.read()["revision"] == document["revision"]
 
 
+def test_heating_review_is_read_only_and_invalid_policy_preserves_saved_revision(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.home_assistant_config_provider = lambda: {"latitude": 50.0, "longitude": 20.0}
+    original = store.user_path.read_bytes()
+    document = store.read()
+    source = document["user_config"]
+    assert source["model_version"] == 2
+    metadata = document["heating_qualification"]
+    assert metadata["source"] == "saved" and metadata["schema_version"] == 1
+    assert metadata["systems"]["Main"]["status"] == "diagnostic_only"
+    assert len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) <= 64 * 1024
+    assert "heating_qualification" not in source
+
+    source["components_enabled"]["HeatingSystemMonitorComponent"] = True
+    source["installation"]["heating_systems"]["Main"]["qualification"] = {
+        "equipment_ref": "Fictional review",
+        "policy_fingerprint": "0" * 64,
+        "reviewed_at": "2026-01-30T12:00:00Z",
+        "bindings": {
+            "flow_temperature": {
+                "producer_ref": "Fictional source review",
+                "meaning": "Temperature",
+                "cadence_bound_seconds": 5,
+                "independence_basis": "Fixture circuit",
+            },
+        },
+    }
+    source["installation"]["heating_systems"]["Main"]["inputs"]["flow_temperature"].update(
+        freshness="source_timestamp", observed_at_attribute="sample_at",
+    )
+    with pytest.raises(ValueError, match="fingerprint"):
+        store.save(source, document["revision"])
+    assert store.user_path.read_bytes() == original
+    assert store.read()["revision"] == document["revision"]
+
+
 def test_provider_invalid_http_save_keeps_bytes_revision_and_structured_path(tmp_path: Path) -> None:
     store = _store(tmp_path)
     before = store.user_path.read_bytes()

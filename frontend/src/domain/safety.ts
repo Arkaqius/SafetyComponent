@@ -1,4 +1,5 @@
 import { EXTERNAL_CAPABILITIES, CATEGORY_LABELS, type ExternalCapability } from './providerConfiguration.js';
+import { decodeRetainedHeatingRows, isHeatingFaultId, type RetainedHeatingIncident } from './heatingRetained.js';
 
 export const HEALTH_ENTITY_ID = 'sensor.safety_app_health';
 export const SYSTEM_STATE_ENTITY_ID = 'sensor.safetysystem_state';
@@ -62,6 +63,8 @@ export interface FaultView {
   shadowedBy: string[];
   notificationTag: string;
   diagnosticData: FaultDiagnosticData;
+  retainedHeating?: RetainedHeatingIncident[];
+  retainedHeatingUnknown?: boolean;
   lastChanged?: string;
 }
 
@@ -428,6 +431,12 @@ export function getFaults(entities: EntityMap): FaultView[] {
       diagnosticData: {
         freezeFrame: getFreezeFrame(entity),
       },
+      ...(isHeatingFaultId(entity.attributes.fault_id) && entity.attributes.active !== false
+        ? {
+            retainedHeating: decodeRetainedHeatingRows(entity.attributes.retained_assertions, entity.attributes.fault_id),
+            retainedHeatingUnknown: entity.attributes.retained_hazard_unknown === true,
+          }
+        : {}),
       lastChanged: entity.last_changed,
     }))
     .sort(

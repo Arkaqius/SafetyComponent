@@ -1,0 +1,234 @@
+[DOCUMENT]
+TITLE: Heating Monitoring 003 requirements
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: REQUIREMENT
+  FIELDS:
+  - TITLE: UID
+    TYPE: String
+    REQUIRED: True
+  - TITLE: LAYER
+    TYPE: SingleChoice(STAKEHOLDER, SYS, SW)
+    REQUIRED: True
+  - TITLE: KIND
+    TYPE: SingleChoice(FUNCTIONAL, QUALITY, CONSTRAINT)
+    REQUIRED: True
+  - TITLE: SAFETY_GOALS
+    TYPE: String
+    REQUIRED: False
+  - TITLE: TITLE
+    TYPE: String
+    REQUIRED: True
+  - TITLE: STATEMENT
+    TYPE: String
+    REQUIRED: True
+  - TITLE: VERIFICATION
+    TYPE: String
+    REQUIRED: True
+  RELATIONS:
+  - TYPE: Parent
+    ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-STK-001
+LAYER: STAKEHOLDER
+KIND: FUNCTIONAL
+TITLE: Trustworthy read-only heating supervision
+STATEMENT: The operator shall be able to identify where heating supervision is available, why a warning is active and which observations are still needed to confirm recovery.
+VERIFICATION: Review the qualified, partial, retained and disconnected operator scenarios.
+
+[REQUIREMENT]
+UID: HSM003-SYS-001
+LAYER: SYS
+KIND: FUNCTIONAL
+SAFETY_GOALS: SG-003
+TITLE: Admit only evidenced coverage
+STATEMENT: C-HVAC shall indicate coverage separately for each installation and admit a path only when its input meaning, freshness, independence, topology and calibrated policy meet the allocated contract.
+VERIFICATION: Review a valid and invalid installation evidence record against the rule-admission matrix.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SYS-002
+LAYER: SYS
+KIND: QUALITY
+SAFETY_GOALS: SG-003, SG-010, SG-012
+TITLE: Bound heating-chain detection
+STATEMENT: C-HVAC shall distinguish unmet permitted need, missing request, missing boiler response and insufficient delivery and preserve allocated detection, decision and notification budgets across repeated inhibition and restart.
+VERIFICATION: Measure allocated supervision and heating-loss paths against SYS-SR-HSM-012 with controlled inputs and time.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SYS-003
+LAYER: SYS
+KIND: CONSTRAINT
+SAFETY_GOALS: SG-003
+TITLE: Preserve unresolved danger
+STATEMENT: C-HVAC shall retain unresolved heating incidents across restart and configuration changes and require fresh, comparable positive recovery evidence for HEAL.
+VERIFICATION: Restore active incidents through startup with an unchanged, removed or replaced contract and mature recovery through the original observation contract.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SYS-004
+LAYER: SYS
+KIND: FUNCTIONAL
+TITLE: Report actionable read-only evidence
+STATEMENT: C-HVAC shall report current monitoring evidence and retained incident context independently of phase, coverage and notification delivery. It shall issue no heating actuator or reset commands.
+VERIFICATION: Inspect the operator workflow, stable identities and call log under the release scenarios.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-STK-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-001
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Identify excluded paths
+STATEMENT: The coverage projection shall identify the missing path and reason when availability-only boiler data or missing room bindings prevents coverage of a required heating-chain path.
+VERIFICATION: Load a diagnostic-only fixture and assert explicit reasons for excluded need, request and delivery paths.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-002
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Reject unsupported admission
+STATEMENT: Configuration validation shall reject an enabled safety rule when required source meaning, original cadence, independence, binding, reviewed policy or timing evidence is missing or incompatible.
+VERIFICATION: Exercise invalid source and policy combinations and valid product-neutral fixtures using different signals.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-003
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Keep commissioning and configuration evidence distinct
+STATEMENT: The qualification view shall distinguish validated saved bindings from applied monitoring and identify commissioning evidence that remains outstanding.
+VERIFICATION: Verify that saving valid bindings alone cannot produce a fully commissioned coverage claim.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-001
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-004
+LAYER: SW
+KIND: QUALITY
+TITLE: Detect missing controller request
+STATEMENT: The missing-demand rule shall detect persisted qualified permitted room need without a request within the allocated deadline and identify the associated room and installation.
+VERIFICATION: Measure qualification and notification using fresh independent need and no request in an allocated fixture.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-005
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Distinguish response and delivery failure
+STATEMENT: A qualified issued request followed by inadequate observed boiler response, output or room delivery shall produce the corresponding eligible warning with its observed inputs and cause.
+VERIFICATION: Drive the response, output and delivery cases independently through their bounded allowances and observations.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-006
+LAYER: SW
+KIND: QUALITY
+TITLE: Keep the original unresolved deadline
+STATEMENT: R03 and R04 shall account for elapsed time from the original unmet need across comparable target changes, phase changes, bounded inhibition and restart. Missing comparable evidence shall produce coverage loss within the allocated deadline.
+VERIFICATION: Exercise immediately before, at and after the original deadline, including target changes and observed sample gaps.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-002
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-007
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Retain the original active incident
+STATEMENT: Startup reconciliation shall expose the original incident identity, active danger and unavailable recovery evidence before initial healthy publication if an unresolved rule, room or installation binding is removed or materially changed.
+VERIFICATION: Restart with the same and changed contract and inspect first fault publication and incident identity.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-008
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Separate positive detection from durable clear
+STATEMENT: Storage failure shall report degraded supervision while fresh eligible positive fault evidence remains effective. Failed state commit or missing comparable recovery shall not clear an active incident.
+VERIFICATION: Inject store load and save failures and delayed or stale completion. Verify SET, retained activation and positive recovery after valid commit.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-009
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Restore without replaying responses
+STATEMENT: On restart the component shall retain the original incident and deadline with historical source evidence. Downtime shall not count as observed recovery. Reconciliation shall not replay historical notification attempts, timers, consent or commands.
+VERIFICATION: Verify the first observed publication and response call records across active, pending and recovering startup states.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-003
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-010
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Explain pending and retained checks
+STATEMENT: SafetyHome shall present measured values, applicable targets and units, source age, elapsed or remaining time, inhibition and recovery evidence with an explicit unknown reading when the value is unavailable.
+VERIFICATION: Inspect pending, unavailable and retained desktop and mobile fixtures with missing attributes.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-011
+LAYER: SW
+KIND: FUNCTIONAL
+TITLE: Keep diagnostic dimensions independent
+STATEMENT: The applied diagnostic projection shall represent supervision health, phase, coverage and active danger independently and shall identify stale or unavailable observations without claiming current qualified coverage.
+VERIFICATION: Compare qualified, partial, stale and disconnected fixtures and verify equivalent EN, PL and DE runtime terms.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-004
+  ROLE: Refines
+
+[REQUIREMENT]
+UID: HSM003-SW-012
+LAYER: SW
+KIND: CONSTRAINT
+TITLE: Keep incident and notification evidence read-only
+STATEMENT: Heating incidents shall retain stable identity in notification attempt history and distinguish accepted submission, receipt and physical recovery. Heating monitoring and recovery shall issue no actuator or reset commands.
+VERIFICATION: Trace original incident identity across attempt outcomes and recovery while capturing calls in an isolated fixture.
+RELATIONS:
+- TYPE: Parent
+  VALUE: HSM003-SYS-004
+  ROLE: Refines

@@ -99,7 +99,7 @@ async def probe_scenario(mode: str, *, use_broker: bool = False) -> dict[str, An
         from components.core.service_dispatcher import (
             Lane, ProcessLeaseRegistry, ResourceSpec, ServiceDispatcher,
         )
-        app.run_every = lambda *_args, **_kwargs: "fictional-timer"
+        app.run_in = lambda *_args, **_kwargs: "fictional-timer"
         app.cancel_timer = lambda *_args, **_kwargs: None
         broker = ServiceDispatcher(
             app, [ResourceSpec("notify/fixture", Lane.MOBILE, frozenset({"notify/fixture"}))],

@@ -93,8 +93,11 @@ class Hass:
     def stop_app(self, name: Optional[str]) -> None:
         self._stopped = name
 
-    def run_in(self, callback: Callable, delay: int, **kwargs: Any) -> Any:
-        # In test mode, immediately execute the callback to keep behavior predictable
+    def run_in(self, callback: Callable, delay: float, **kwargs: Any) -> Any:
+        # The timed broker drain is driven explicitly by tests, never recursively.
+        if delay > 0 and kwargs.get("__silent"):
+            return (callback, delay, kwargs)
+        # Other legacy fixture timers execute immediately.
         return callback(**kwargs)
 
     def run_every(

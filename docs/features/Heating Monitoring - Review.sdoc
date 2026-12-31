@@ -1,0 +1,60 @@
+[DOCUMENT]
+TITLE: Heating Monitoring v0.4.0 requirements review
+UID: REVIEW-HSM-V040
+OPTIONS:
+  MARKUP: Markdown
+  AUTO_LEVELS: Off
+
+[GRAMMAR]
+ELEMENTS:
+- TAG: TEXT
+  FIELDS:
+  - TITLE: LEVEL
+    TYPE: String
+    REQUIRED: True
+  - TITLE: STATEMENT
+    TYPE: String
+    REQUIRED: True
+
+[[SECTION]]
+UID: REVIEW-HSM-V040-SCOPE
+LEVEL: None
+TITLE: Scope and controlling requirements
+
+[TEXT]
+LEVEL: None
+STATEMENT: >>>
+Review the [LINK: HARA-SEC-1-3-12, heating hazard analysis],
+[LINK: SYS-SEC-8-6, C-HVAC system allocation] and
+[LINK: SSRD-SEC-4-10, heating software requirements] together with the
+[LINK: ARCH-HEATING-SYSTEM-MONITORING-DOC, heating architecture].
+The monitored chain runs from permitted room heat need to controller request,
+boiler response and room heat delivery. See [LINK: SWR-HSM-025, the read-only boundary].
+
+| Safety allocation | Review question |
+| --- | --- |
+| [LINK: SG-003] | Can the allocated source supervision paths detect loss within 60 seconds? |
+| [LINK: SG-010] and [LINK: SG-012] | Can the allocated heating-loss paths reach detection, decision and notification within 1,800 seconds? |
+<<<
+
+[[/SECTION]]
+
+[[SECTION]]
+UID: REVIEW-HSM-V040-ACCEPTANCE
+LEVEL: None
+TITLE: Acceptance review
+
+[TEXT]
+LEVEL: None
+STATEMENT: >>>
+| Review area | Current requirements | Evidence to inspect |
+| --- | --- | --- |
+| Input and profile admission | [LINK: SWR-HSM-002], [LINK: SWR-HSM-004], [LINK: SWR-HSM-024] | Source meaning, original timing, circuit identity, independence and calibrated rule thresholds. |
+| Heating chain and timing | [LINK: SWR-HSM-005], [LINK: SWR-HSM-008], [LINK: SWR-HSM-009], [LINK: SWR-HSM-010], [LINK: SWR-HSM-018] | A separate causal observation at each stage, bounded allowances and an unresolved deadline preserved across restart or inhibition. |
+| Alarm lifecycle and persistence | [LINK: SWR-HSM-015], [LINK: SWR-HSM-017], [LINK: SWR-HSM-019], [LINK: SWR-HSM-020], [LINK: SWR-HSM-026] | Fresh positive detection during storage failure, visible supervision degradation, retained incidents and positive evidence for recovery. |
+| Operator evidence and delivery | [LINK: SWR-HSM-021], [LINK: SWR-HSM-022], [LINK: SWR-HSM-023] | Original incident identity, notification-attempt outcomes, separate phase, coverage and danger, and visible reasons for unavailable or retained evidence. |
+
+See [LINK: ARCH-HEATING-SYSTEM-MONITORING-SEC-10-VERIFICATION-AND-TRACEABILITY, the current verification matrix] for HSM-V01 through HSM-V10 and SYS-to-SSRD traceability. The [release review plan](003-heating-monitoring/plan.md) records work order and the focused persistence acceptance cases.
+<<<
+
+[[/SECTION]]

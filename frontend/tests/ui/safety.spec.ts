@@ -40,11 +40,15 @@ test('generic heating inputs stay readable and retained values lose current stat
   await page.evaluate(() =>
     window.__safetyHomeMock.update({
       entities: {
+        'sensor.safety_coverage_state': { state: 'PARTIAL', attributes: { runtime_id: 'heating-fixture' } },
         'sensor.heating_system_main': {
           state: 'degraded',
           attributes: {
+            schema_version: 2,
+            runtime_id: 'heating-fixture',
             friendly_name: 'Kotłownia',
             phase_label: 'Nieznana faza pracy',
+            coverage: 'partial',
             coverage_label: 'Częściowe pokrycie',
             inputs: [
               {
@@ -76,6 +80,41 @@ test('generic heating inputs stay readable and retained values lose current stat
   await page.evaluate(() => window.__safetyHomeMock.update({ connectionStatus: 'disconnected', ready: false }));
   await expect(page.getByText('35 °C', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Brak bieżących danych', { exact: true }).first()).toBeVisible();
+});
+
+test('removed heating stays visible as a retained alarm without a current system', async ({ page }) => {
+  await openMock(page, '/heating');
+  await page.evaluate(() =>
+    window.__safetyHomeMock.update({
+      entities: {
+        'sensor.safety_coverage_state': { state: 'UNKNOWN', attributes: { runtime_id: 'heating-fixture' } },
+        'sensor.fault_heatingnoresponse': {
+          state: 'UNEVALUABLE',
+          attributes: {
+            runtime_id: 'heating-fixture',
+            fault_id: 'HeatingNoResponse',
+            friendly_name: 'Brak odpowiedzi kotła',
+            active: true,
+            level: 'level_3',
+            category: 'H',
+            retained_assertions: [
+              {
+                fault_id: 'HeatingNoResponse',
+                incident_id: '00112233-4455-6677-8899-aabbccddeeff',
+                installation: 'Removed',
+                room: 'Study',
+              },
+            ],
+          },
+        },
+      },
+    })
+  );
+  await expect(page.getByRole('heading', { name: 'Zachowane aktywne alarmy' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Brak odpowiedzi kotła' })).toBeVisible();
+  await expect(page.getByText('Removed · Study', { exact: false })).toBeVisible();
+  await page.evaluate(() => window.__safetyHomeMock.update({ connectionStatus: 'disconnected', ready: false }));
+  await expect(page.getByText('ostatni zapamiętany stan', { exact: false })).toBeVisible();
 });
 
 test('the event list shows active battery alarms and keeps missing battery readings out', async ({ page }) => {

@@ -1,0 +1,140 @@
+{
+  "cases": [
+    {
+      "id": "HSM003-OPERATOR-001",
+      "requirements": [
+        "HSM003-STK-001"
+      ],
+      "method": "stakeholder",
+      "expected": "The operator shall be able to identify where heating supervision is available, why a warning is active and which observations are still needed to confirm recovery."
+    },
+    {
+      "id": "HSM003-SYSTEM-001",
+      "requirements": [
+        "HSM003-SYS-001"
+      ],
+      "method": "system",
+      "expected": "C-HVAC shall indicate coverage separately for each installation and admit a path only when its input meaning, freshness, independence, topology and calibrated policy meet the allocated contract."
+    },
+    {
+      "id": "HSM003-SYSTEM-002",
+      "requirements": [
+        "HSM003-SYS-002"
+      ],
+      "method": "system",
+      "expected": "C-HVAC shall distinguish unmet permitted need, missing request, missing boiler response and insufficient delivery and preserve allocated detection, decision and notification budgets across repeated inhibition and restart."
+    },
+    {
+      "id": "HSM003-SYSTEM-003",
+      "requirements": [
+        "HSM003-SYS-003"
+      ],
+      "method": "system",
+      "expected": "C-HVAC shall retain unresolved heating incidents across restart and configuration changes and require fresh, comparable positive recovery evidence for HEAL."
+    },
+    {
+      "id": "HSM003-SYSTEM-004",
+      "requirements": [
+        "HSM003-SYS-004"
+      ],
+      "method": "system",
+      "expected": "C-HVAC shall report current monitoring evidence and retained incident context independently of phase, coverage and notification delivery. It shall issue no heating actuator or reset commands."
+    },
+    {
+      "id": "HSM003-US1-AC1",
+      "requirements": [
+        "HSM003-SW-001"
+      ],
+      "method": "integration",
+      "expected": "The coverage projection shall identify the missing path and reason when availability-only boiler data or missing room bindings prevents coverage of a required heating-chain path."
+    },
+    {
+      "id": "HSM003-US1-AC2",
+      "requirements": [
+        "HSM003-SW-002"
+      ],
+      "method": "integration",
+      "expected": "Configuration validation shall reject an enabled safety rule when required source meaning, original cadence, independence, binding, reviewed policy or timing evidence is missing or incompatible."
+    },
+    {
+      "id": "HSM003-US1-AC3",
+      "requirements": [
+        "HSM003-SW-003"
+      ],
+      "method": "integration",
+      "expected": "The qualification view shall distinguish validated saved bindings from applied monitoring and identify commissioning evidence that remains outstanding."
+    },
+    {
+      "id": "HSM003-US2-AC1",
+      "requirements": [
+        "HSM003-SW-004"
+      ],
+      "method": "integration",
+      "expected": "The missing-demand rule shall detect persisted qualified permitted room need without a request within the allocated deadline and identify the associated room and installation."
+    },
+    {
+      "id": "HSM003-US2-AC2",
+      "requirements": [
+        "HSM003-SW-005"
+      ],
+      "method": "integration",
+      "expected": "A qualified issued request followed by inadequate observed boiler response, output or room delivery shall produce the corresponding eligible warning with its observed inputs and cause."
+    },
+    {
+      "id": "HSM003-US2-AC3",
+      "requirements": [
+        "HSM003-SW-006"
+      ],
+      "method": "integration",
+      "expected": "R03 and R04 shall account for elapsed time from the original unmet need across comparable target changes, phase changes, bounded inhibition and restart. Missing comparable evidence shall produce coverage loss within the allocated deadline."
+    },
+    {
+      "id": "HSM003-US3-AC1",
+      "requirements": [
+        "HSM003-SW-007"
+      ],
+      "method": "integration",
+      "expected": "The first fault projection remains active and UNEVALUABLE with the original incident UUID after removal or replacement. The unchanged control retains the same UUID. An unrelated replacement cannot clear retained danger."
+    },
+    {
+      "id": "HSM003-US3-AC2",
+      "requirements": [
+        "HSM003-SW-008"
+      ],
+      "method": "integration",
+      "expected": "Fresh qualified R04 evidence yields SET while storage degradation is visible. A failed, late or mismatched CLEAR acknowledgement preserves the current active incident. Valid comparable recovery and the matching durable commit permit CLEAR."
+    },
+    {
+      "id": "HSM003-US3-AC3",
+      "requirements": [
+        "HSM003-SW-009"
+      ],
+      "method": "integration",
+      "expected": "The first fault projection identifies the original incident and deadline. Downtime contributes zero observed recovery duration and emits zero replayed notification attempts, actuator calls, timers, consent or proposals."
+    },
+    {
+      "id": "HSM003-US4-AC1",
+      "requirements": [
+        "HSM003-SW-010"
+      ],
+      "method": "integration",
+      "expected": "SafetyHome shall present measured values, applicable targets and units, source age, elapsed or remaining time, inhibition and recovery evidence with an explicit unknown reading when the value is unavailable."
+    },
+    {
+      "id": "HSM003-US4-AC2",
+      "requirements": [
+        "HSM003-SW-011"
+      ],
+      "method": "integration",
+      "expected": "The applied diagnostic projection shall represent supervision health, phase, coverage and active danger independently and shall identify stale or unavailable observations without claiming current qualified coverage."
+    },
+    {
+      "id": "HSM003-US4-AC3",
+      "requirements": [
+        "HSM003-SW-012"
+      ],
+      "method": "integration",
+      "expected": "Heating incidents shall retain stable identity in notification attempt history and distinguish accepted submission, receipt and physical recovery. Heating monitoring and recovery shall issue no actuator or reset commands."
+    }
+  ]
+}

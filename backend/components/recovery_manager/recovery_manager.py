@@ -113,6 +113,8 @@ class RecoveryManager:
         restore_excluded_symptoms: frozenset[str] = frozenset(),
         dispatcher: ServiceDispatcher | None = None,
         snapshot_writer: SnapshotWriter | None = None,
+        *,
+        fresh_evidence_symptoms: frozenset[str] = frozenset(),
     ) -> None:
         """
         Initializes the RecoveryManager with the necessary application context and recovery configuration.
@@ -148,7 +150,8 @@ class RecoveryManager:
         self.recovery_observer = recovery_observer
         self.command_observer = command_observer
         self.timing = RecoveryTiming.model_validate(dict(timing or {}))
-        self._restore_excluded_symptoms = restore_excluded_symptoms
+        self._restore_excluded_symptoms = restore_excluded_symptoms | fresh_evidence_symptoms
+        self._fresh_evidence_symptoms = fresh_evidence_symptoms
         self._command_failures: dict[tuple[str, str], str] = {}
         self._command_postconditions: dict[tuple[str, str], dict[str, str]] = {}
         self._command_failure_handles: dict[tuple[str, str], list[Any]] = {}
@@ -170,6 +173,7 @@ class RecoveryManager:
         self._write_revision = 0
         self._write_error_revision = 0
         self._durable_revision = 0
+        self._next_save_log_at = 0.0
         self._pending_async_commands: dict[str, dict[str, Any]] = {}
         self._pending_report_receipts: dict[str, dict[str, Any]] = {}
         self._restore_attempted = False
@@ -335,6 +339,13 @@ class RecoveryManager:
                 self._write_error_revision = result.revision
         if result.error is None:
             self._durable_revision = max(self._durable_revision, result.revision)
+            now = time.monotonic()
+            if now >= self._next_save_log_at:
+                self._next_save_log_at = now + 60
+                self.hass_app.log(
+                    f"Recovery state saved (recovery_state:save, revision={result.revision})",
+                    level="INFO",
+                )
         for name, pending in tuple(self._pending_async_commands.items()):
             if pending["admitted"] or pending["write_revision"] != result.revision:
                 continue
@@ -348,14 +359,23 @@ class RecoveryManager:
         if self.diagnostics_observer is not None:
             self.diagnostics_observer("persistence", not self._storage_available, detail="recovery_state", operation="save")
         if result.error is not None:
+            detail = f" [storage stage={result.storage_operation}]" if result.storage_operation else ""
+            if result.blocking_store:
+                detail += f" [last blocking store={result.blocking_store}]"
             self.hass_app.log(
-                f"Unable to persist recovery state: snapshot write failed ({result.error})",
+                f"Unable to persist recovery state: snapshot write failed ({result.error}){detail}",
                 level="ERROR",
             )
         if result.superseded_error is not None:
+            detail = (
+                f" [storage stage={result.superseded_storage_operation}]"
+                if result.superseded_storage_operation else ""
+            )
+            if result.superseded_blocking_store:
+                detail += f" [last blocking store={result.superseded_blocking_store}]"
             self.hass_app.log(
                 "Unable to persist recovery state: superseded snapshot write failed "
-                f"({result.superseded_error})",
+                f"({result.superseded_error}){detail}",
                 level="ERROR",
             )
 
@@ -414,12 +434,14 @@ class RecoveryManager:
         self._command_failures = {
             (str(item["symptom_id"]), str(item["entity_id"])): str(item["detail"])
             for item in raw_failures
+            if str(item["symptom_id"]) not in self._fresh_evidence_symptoms
         }
         self._command_postconditions = {
             (str(item["symptom_id"]), str(item["entity_id"])): dict(
                 item.get("postconditions", {})
             )
             for item in raw_failures
+            if str(item["symptom_id"]) not in self._fresh_evidence_symptoms
         }
         raw_proposals = snapshot.get("proposals", [])
         if not isinstance(raw_proposals, list):

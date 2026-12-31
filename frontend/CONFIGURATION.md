@@ -193,9 +193,16 @@ Mapowanie wejść ogrzewania zapisuje się w prywatnym `user_config.yml`, pod
 `installation.heating_systems`. Włącz `HeatingSystemMonitorComponent` tylko
 po przypisaniu rzeczywistych źródeł. Każde wejście wybiera encję, opcjonalny
 atrybut i mapowanie surowych stanów, np. `on`/`off` na wartości logiczne.
-Nie trzeba wybierać producenta ani konkretnego sterownika.
+Profil diagnostyczny jest niezależny od producenta. Kontrole R02 i R13 korzystają
+z wersjonowanych tabel kodów producenta i modelu przypisanych w profilu systemowym.
+Każda instalacja przypisuje własne encje HA do tych samych ról, np.
+`flow_temperature` dla temperatury czynnika na zasilaniu. Monitor przelicza
+jednostki przed oceną. [Katalog sygnałów i przykładowe mapowania](<../docs/features/Heating Input Provenance.md#map-the-boiler-to-semantic-signals>).
 
-Profil `Diagnostic` obejmuje R01: utratę lub niepoprawność danych wejściowych.
+Widok **Monitoring ogrzewania** pokazuje zapisaną kwalifikację oddzielnie od bieżącego nadzoru. Opcjonalny wpis `qualification` wiąże profil z odciskiem sprawdzonej polityki, datą przeglądu w UTC i odwołaniem do urządzenia. Dla źródła z oryginalnym czasem próbki wpis obejmuje znaczenie, maksymalny odstęp próbek i uzasadnienie niezależności. Zapisany wpis nie zastępuje odbioru instalacji.
+
+Profil `Diagnostic` obejmuje R01, czyli utratę lub niepoprawność danych wejściowych.
+Bez wpisu `qualification` działa wyłącznie R01, także gdy wybrany profil zawiera inne kontrole.
 Pozostaje profilem domyślnym po aktualizacji. Osobno zweryfikowany profil może
 włączyć bieżącą usterkę urządzenia (R02), brak żądania mimo potrzeby ciepła
 (R03), brak odpowiedzi kotła (R04), niewystarczający wzrost temperatury zasilania
@@ -205,7 +212,7 @@ kontrole pompy (R07), różnicy zasilania i powrotu (R08), dostarczania ciepła 
 pokoju (R09), temperatury w trybie pracy (R10), temperatury bezwzględnej (R11)
 i częstych uruchomień palnika (R12). Ich progi wymagają potwierdzenia dla konkretnej
 instalacji; nie mają uniwersalnych ustawień. Strona **Ogrzewanie** pokazuje
-rzeczywisty częściowy zakres również wtedy, gdy wszystkie wejścia są dostępne.
+zakres kontroli i brakujące dowody również wtedy, gdy encje są dostępne.
 
 Polityki `flow_rise` i `flow_tracking` wymagają jawnych progów, czasu rozruchu,
 dopuszczalnej przerwy, okna pomiarowego, minimalnej liczby próbek i maksymalnego

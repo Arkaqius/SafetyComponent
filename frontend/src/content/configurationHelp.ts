@@ -23,7 +23,7 @@ export const configurationHelp: Array<{
       },
       {
         title: 'Komponenty',
-        text: 'Włącz funkcję po przypisaniu źródeł, których potrzebuje. Po zmianie sprawdź „Zdrowie systemu”, ponieważ wyłączona lub nieoceniona kontrola wpływa na zakres monitorowania. Wejścia ogrzewania konfiguruje się w prywatnym YAML, w sekcji installation.heating_systems.',
+        text: 'Włącz funkcję po przypisaniu źródeł. Instalacje są zapisane w sekcji installation.heating_systems. Dla każdej kontroli sprawdź znaczenie sygnału, oryginalny czas próbki i dowody kwalifikacji. Po zastosowaniu zmian sprawdź pokrycie na stronie Ogrzewanie.',
       },
       {
         title: 'Źródła danych zewnętrznych',

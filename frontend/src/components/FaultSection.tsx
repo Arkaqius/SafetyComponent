@@ -261,6 +261,22 @@ function FaultCard({
               ? 'Informacja do sprawdzenia. Nie oznacza bieżącej awarii systemu.'
               : 'Brak dodatkowego opisu dla tej usterki.')}
         </p>
+        {(Boolean(fault.retainedHeating?.length) || fault.retainedHeatingUnknown) && (
+          <div>
+            <p>{connected ? 'Zachowany alarm ogrzewania' : 'Zachowany alarm ogrzewania · ostatni zapamiętany stan'}</p>
+            {fault.retainedHeatingUnknown && <p>Brakuje danych potrzebnych do rozpoznania poprzedniego alarmu.</p>}
+            {!!fault.retainedHeating?.length && (
+              <ul>
+                {fault.retainedHeating.map(item => (
+                  <li key={JSON.stringify([item.incidentId, item.installation, item.room])}>
+                    {item.installation}
+                    {item.room ? ` · ${item.room}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {fault.entityId === 'sensor.fault_riskytemperatureforecast' && (
           <p>
             Prognoza wykorzystuje temperaturę i tempo jej zmian. Przewidywane przekroczenie progu może wystąpić, gdy aktualna temperatura

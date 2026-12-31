@@ -229,6 +229,7 @@ class NotificationConfig(StrictBaseModel):
             "confirmation",
             "stations",
             "recommendation",
+            "heating_recovery_evidence",
         ]
     )
 

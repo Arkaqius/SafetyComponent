@@ -8,6 +8,10 @@
 under [AGENTS.md](../../AGENTS.md#lean-workflow). Additional agents require an
 explicit user request. Preserve human approvals and explicit independent gates.
 
+**Execution**: One active agent owns baseline, implementation and author verification
+under [AGENTS.md](../../AGENTS.md#lean-workflow). Additional agents require an
+explicit user request. Preserve human approvals and explicit independent gates.
+
 **Note**: This template is filled in by the `$speckit-plan` command; its definition describes the execution workflow.
 
 ## Summary

@@ -5,7 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from components.core.fault_state_policy import FaultCategory
+from components.core.fault_state_policy import FaultCategory, FaultEvaluationStatus
+from components.core.sqlite_state_store import SqliteStateStore
 from components.core.types_common import Fault, FaultState, Symptom
 from components.faults_manager.fault_manager import FaultManager
 from components.safetycomponents.heating.rules import HeatingRuleEngine
@@ -223,6 +224,58 @@ def attach_fault_manager(monitor, app):
     )
     monitor.event_bus.subscribe("evaluation_pending", manager.mark_evaluation_pending)
     return manager
+
+
+@pytest.mark.parametrize("storage_operation", ["save", "load"])
+def test_fresh_no_response_sets_fault_during_storage_failure(
+    tmp_path, monkeypatch, storage_operation
+):
+    data = states()
+    data["sensor.heat_request"]["state"] = "on"
+
+    def fail_storage(*args):
+        raise OSError("heating state unavailable")
+
+    with monkeypatch.context() as startup:
+        if storage_operation == "load":
+            startup.setattr(SqliteStateStore, "load", fail_storage)
+        monitor, app, events, clock = build_component(
+            tmp_path, data, configuration=config(tmp_path, "R04")
+        )
+    if storage_operation == "save":
+        monkeypatch.setattr(monitor._store, "save", fail_storage)
+    manager = attach_fault_manager(monitor, app)
+    persistence = []
+    monitor.event_bus.subscribe(
+        "app_health_persistence", lambda **payload: persistence.append(payload)
+    )
+
+    monitor._tick()
+    for _ in range(5):
+        tick(monitor, clock, data)
+
+    symptom_id = "Heating_no_response_Main"
+    symptom_events = [event for event in events if event["symptom_id"] == symptom_id]
+    assert [event["state"] for event in symptom_events] == [FaultState.SET]
+    assert manager.faults["HeatingNoResponse"].evaluation.active
+    assert manager.faults["HeatingNoResponse"].evaluation.status is FaultEvaluationStatus.FAIL
+    assert monitor._latches[symptom_id].status == "FAIL"
+    assert any(
+        event["store"] == "heating_monitor_state"
+        and event["operation"] == storage_operation
+        and event["failed"]
+        for event in persistence
+    )
+
+    data["sensor.flow_temperature"]["state"] = "45"
+    for _ in range(3):
+        tick(monitor, clock, data)
+
+    assert manager.faults["HeatingNoResponse"].evaluation.active
+    assert not any(
+        event["symptom_id"] == symptom_id and event["state"] == FaultState.CLEARED
+        for event in events
+    )
 
 
 def test_shared_incident_survives_unevaluable_contributor_and_restart(tmp_path):
