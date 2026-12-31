@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from components.core.event_bus import EventBus
+from components.core.localization import Localizer
 from components.core.mqtt_entity_manager import MqttEntityManager
 from components.core.sqlite_state_store import SqliteStateDatabase
 from components.core.types_common import FaultState, SMState
@@ -474,6 +475,57 @@ def test_reentrant_disable_during_clear_read_denies_heal():
     hass_app.get_state.side_effect = disabling_read
     _expire(component, runtime.key)
     assert runtime.alarm_active
+
+
+@pytest.mark.parametrize(("language", "label"), [
+    ("en", "Retained alarm; current source unverified"),
+    ("pl", "Alarm zachowany; bieżące źródło niezweryfikowane"),
+    ("de", "Alarm beibehalten; aktuelle Quelle ungeprüft"),
+])
+@pytest.mark.parametrize("loss", ["unavailable", "reconnect", "disable"])
+def test_retained_alarm_with_matching_binding_requires_current_source(language, label, loss):
+    now = datetime(2026, 11, 16, tzinfo=timezone.utc)
+    states = {GAS_ENTITY: _snapshot("on", now), CO_ENTITY: _snapshot("off", now)}
+    component, app, _ = _build_component(states, now=now)
+    app.localizer = Localizer({"language": language})
+    mechanism = component.safety_mechanisms["InternalEnv_flammable_gas_BathroomFlammableGas"]
+    component._evaluate_mechanism(mechanism)
+    current = component._summary_attributes()["retained_records"][0]
+    assert current["retention_status"] == "current"
+
+    if loss == "reconnect":
+        component._source_session_changed("plugin_stopped", {})
+        component._source_session_changed("plugin_started", {})
+    elif loss == "disable":
+        component.enable_safety_mechanism(mechanism.name, SMState.DISABLED)
+    else:
+        old = states[GAS_ENTITY]
+        states[GAS_ENTITY] = _snapshot("unavailable", now + timedelta(seconds=1))
+        _live(component, GAS_ENTITY, old, states[GAS_ENTITY])
+
+    summary = component._summary_attributes()
+    retained = summary["retained_records"][0]
+    assert component._summary_state() == "active_hazard"
+    assert summary["active_hazards"] == 1
+    assert summary["gas_switching_inhibited"]
+    assert retained["incident_id"] == current["incident_id"]
+    assert retained["retention_status"] == "retained_unverified"
+    assert retained["retention_status_label"] == label
+    published = next(
+        json.loads(call.kwargs["payload"])
+        for call in reversed(app.call_service.call_args_list)
+        if call.kwargs.get("topic") == "safety_component/attributes/internal_environment_summary"
+    )
+    assert published["retained_records"][0]["retention_status"] == "retained_unverified"
+
+    if loss == "disable":
+        component.enable_safety_mechanism(mechanism.name, SMState.ENABLED)
+    old = states[GAS_ENTITY]
+    states[GAS_ENTITY] = _snapshot("on", now + timedelta(seconds=2))
+    _live(component, GAS_ENTITY, old, states[GAS_ENTITY])
+    observed = component._summary_attributes()["retained_records"][0]
+    assert observed["incident_id"] == current["incident_id"]
+    assert observed["retention_status"] == "current"
 
 
 def test_alarm_state_is_healthy_detector_operation() -> None:

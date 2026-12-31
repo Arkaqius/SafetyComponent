@@ -75,6 +75,7 @@ class DetectorRuntime:
     last_state: str | None = None
     last_observed_at: datetime | None = None
     last_authoritative_clear_at: datetime | None = None
+    alarm_observation_session: str | None = None
     gas_switching_inhibited: bool = False
     authority: ClearAuthority | None = None
     incident_id: str | None = None
@@ -333,9 +334,12 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
             runtime = self._detectors[detector_key]
             self._cancel_timer(runtime, kind)
             if kind == "alarm" and runtime.authority is not None:
+                runtime.alarm_observation_session = None
                 self._cancel_pending_clear(runtime)
                 runtime.authority.new_session(self._receiver_session)
                 runtime.last_authoritative_clear_at = None
+                if self.scope.eligible:
+                    self._publish_diagnostics(runtime)
             return True
         return False
 
@@ -491,6 +495,7 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
                     runtime.authority_scope_identity = identity
                 observation = observation or IndoorObservation.snapshot(runtime.authority.binding, raw,
                     provenance=Provenance.READBACK, session=self._receiver_session, received=self._monotonic(), received_at=self._now())
+                runtime.alarm_observation_session = observation.receiver_session
             self._evaluate_alarm(runtime, classification, observed_at, observation)
         if "health" in kinds and self._kind_enabled(runtime.key, "health"):
             self._evaluate_health(runtime, classification, observed_at)
@@ -663,6 +668,7 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
         """Discard one child's timer and authority without cancelling shared ingress."""
         self._cancel_timer(runtime, kind)
         if kind == "alarm":
+            runtime.alarm_observation_session = None
             self._cancel_pending_clear(runtime)
             if runtime.authority is not None:
                 runtime.authority.new_session(self._receiver_session, connected=runtime.authority.connected)
@@ -833,9 +839,18 @@ class InternalEnvironmentalHazardMonitorComponent(SafetyComponent):
     def _summary_attributes(self) -> dict[str, Any]:
         hazards = tuple(_HAZARD_MECHANISMS)
         localizer = getattr(self.hass_app, "localizer", None)
+        current_detectors = frozenset(
+            runtime.key for runtime in self._detectors.values()
+            if runtime.authority is not None
+            and runtime.authority.connected
+            and runtime.alarm_observation_session == self._receiver_session
+            and self._kind_enabled(runtime.key, "alarm")
+            and runtime.last_classification == ("alarm" if runtime.alarm_active else "clear")
+        )
         return {
             **self._owner.projection({runtime.key: runtime.authority.binding.fingerprint
                 for runtime in self._detectors.values() if runtime.authority is not None}, monitoring_enabled=self.scope.eligible,
+                current_detectors=current_detectors,
                 localize=localizer.text if localizer is not None else None),
             "monitored_detectors": len(self._detectors),
             "monitored_channels": {
